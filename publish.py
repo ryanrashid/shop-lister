@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""publish.py — turn a finished listing.toml into an eBay listing.
+"""publish.py — turn finished listing.toml files into eBay listings.
 
-    python3 publish.py ~/Listings/inbox/link            # dry run, then asks before listing
-    python3 publish.py ~/Listings/inbox/link --yes      # no question
-    python3 publish.py ~/Listings/inbox/link --check    # dry run only
+    python publish.py ~/Listings/inbox/link             # dry run, then asks before listing
+    python publish.py ~/Listings/inbox/link ~/Listings/inbox/miku   # several folders, one question
+    python publish.py --all                             # every inbox folder with a listing.toml not yet listed
+    python publish.py ... --yes                         # no question
+    python publish.py ... --check                       # dry run only
+    python publish.py ... --force                       # list again even if published.json exists
+
+With several folders: every one is checked and dry-run first, then you get one summary
+and one question. Folders with problems are skipped (and listed); the rest still go.
 
 By default the listing is *scheduled* schedule_days out (21), so it sits under
 Seller Hub > Scheduled where you can still edit it, then start it whenever you like.
@@ -20,8 +26,8 @@ except ImportError:   # Python < 3.11
              "(or call `.venv/bin/python publish.py ...`).")
 
 from lister import trading
-from lister.config import (CONDITION_ID, EBAY_CATEGORIES, EBAY_POLICIES, ITEM_POSTAL_CODE, RETURNS,
-                           SHIPPING, load_env)
+from lister.config import (BOX_IN, CONDITION_ID, EBAY_CATEGORIES, EBAY_POLICIES, ITEM_POSTAL_CODE,
+                           RETURNS, SHIPPING, inbox, load_env)
 from lister.draft import BBTS_PLACEHOLDER, OTHER_PLACEHOLDER
 
 
@@ -102,22 +108,31 @@ def upload_photos(folder, names):
     return urls
 
 
-def main():
-    load_env()
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    if len(args) != 1:
-        sys.exit(__doc__)
-    folder = Path(args[0]).expanduser()
+
+def with_default_box(L):
+    """Box size left at 0 (older listing.toml files) -> your standard box from config."""
+    pk = L.setdefault("package", {})
+    for k, v in zip(("length_in", "width_in", "height_in"), BOX_IN):
+        if float(pk.get(k, 0) or 0) <= 0:
+            pk[k] = v
+    return L
+
+
+class Skip(Exception):
+    pass
+
+
+def prepare(folder, force):
+    """Checks + photo upload + eBay dry run for one folder. Returns what AddFixedPriceItem needs."""
     lt = folder / "listing.toml"
     if not lt.exists():
-        sys.exit(f"No listing.toml in {folder}. Run list.py first.")
-    L = tomllib.loads(lt.read_text())
-    if (folder / "published.json").exists() and "--force" not in sys.argv:
-        sys.exit(f"Already listed: {json.loads((folder / 'published.json').read_text())}. Use --force to list again.")
-
+        raise Skip("no listing.toml (run list.py first)")
+    if (folder / "published.json").exists() and not force:
+        raise Skip(f"already listed: {json.loads((folder / 'published.json').read_text()).get('url')} (--force to list again)")
+    L = with_default_box(tomllib.loads(lt.read_text()))
     bad = problems(L) + photo_problems(folder, L.get("photos", []))
     if bad:
-        sys.exit("Fix these in listing.toml / config first:\n  - " + "\n  - ".join(bad))
+        raise Skip("fix these in listing.toml / config first:\n      - " + "\n      - ".join(bad))
 
     days = int(L.get("schedule_days", 0))
     start = (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.000Z") if days else ""
@@ -125,10 +140,9 @@ def main():
            "policies": EBAY_POLICIES, "shipping": SHIPPING, "returns": RETURNS,
            "condition_id": int(L.get("condition_id", CONDITION_ID)), "schedule": start}
 
-    print(f"=== {L['title']}")
+    print(f"  {L['title']}")
     urls = upload_photos(folder, L["photos"])
     item = trading.item_xml(L, urls, cfg)
-
     try:
         root, warns = trading.call("VerifyAddFixedPriceItem", item)
     except trading.EbayError as e:
@@ -136,7 +150,7 @@ def main():
         if "ShippingDetails" in str(e) or "ShippingService" in str(e):
             msg += f"\n\nShipping service in config is '{SHIPPING['service']}'. USPS codes eBay accepts:\n" + \
                    "\n".join(f"  {c:32} {d}" for c, d, _ in trading.shipping_services("USPS"))
-        sys.exit(msg)
+        raise Skip(msg)
     for w in warns:
         print(f"  warning [{w['code']}]: {w['message']}")
     fee_list = dict(trading.fees(root))
@@ -144,21 +158,67 @@ def main():
     parts = ", ".join(f"{n} ${a:.2f}" for n, a in fee_list.items())
     print(f"  dry run OK. Upfront fees: ${total:.2f}" + (f" ({parts})" if parts else "")
           + "; final value fee comes out when it sells")
-    if total:
-        print("  (eBay's estimate: the dry run may not apply your free monthly listings, see README)")
-    if "--check" in sys.argv:
-        return
+    return {"folder": folder, "L": L, "item": item, "start": start, "fee": total}
 
-    when = f"scheduled to start {start[:10]} (edit it under Seller Hub > Scheduled)" if start else "live immediately"
-    if "--yes" not in sys.argv and input(f"  List it ({when})? [y/N] ").strip().lower() != "y":
+
+def when(start):
+    return f"scheduled to start {start[:10]} (edit it under Seller Hub > Scheduled)" if start else "live immediately"
+
+
+def main():
+    load_env()
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    force = "--force" in sys.argv
+    if "--all" in sys.argv:
+        folders = sorted(p for p in inbox().iterdir() if p.is_dir() and (p / "listing.toml").exists()
+                         and (force or not (p / "published.json").exists()))
+        if not folders:
+            sys.exit("Nothing to publish: no inbox folder has a listing.toml without a published.json.")
+    elif args:
+        folders = [Path(a).expanduser() for a in args]
+    else:
+        sys.exit(__doc__)
+
+    ready, skipped = [], []
+    for f in folders:
+        print(f"\n=== {f.name}")
+        try:
+            ready.append(prepare(f, force))
+        except Skip as e:
+            print(f"  ! skipped: {e}")
+            lines = str(e).splitlines()
+            skipped.append((f.name, "; ".join(x.strip(" -") for x in lines[1:]) if lines[0].startswith("fix these") else lines[0]))
+        except trading.EbayError as e:
+            print(f"  ! skipped: eBay error: {e}")
+            skipped.append((f.name, "eBay error"))
+
+    if len(folders) > 1:
+        print(f"\n--- {len(ready)} ready, {len(skipped)} skipped")
+        for r in ready:
+            print(f"  ok    {r['folder'].name:28} ${float(r['L']['price']):.2f}  {r['L']['title']}")
+        for name, why in skipped:
+            print(f"  skip  {name:28} {why}")
+    if any(r["fee"] for r in ready):
+        print("  (upfront fees are eBay's estimate: the dry run may not apply your free monthly listings, see README)")
+    if not ready or "--check" in sys.argv:
+        sys.exit(1 if skipped and not ready else 0)
+
+    starts = {when(r["start"]) for r in ready}
+    what = "it" if len(ready) == 1 else f"these {len(ready)}"
+    if "--yes" not in sys.argv and input(f"\nList {what} ({' / '.join(sorted(starts))})? [y/N] ").strip().lower() != "y":
         print("  not listed")
         return
-    root, warns = trading.call("AddFixedPriceItem", item)
-    item_id = root.findtext(trading.NS + "ItemID")
-    url = f"https://www.ebay.com/itm/{item_id}"
-    (folder / "published.json").write_text(json.dumps(
-        {"item_id": item_id, "url": url, "start": start or "now", "price": L["price"]}, indent=1))
-    print(f"  listed: {url}  ({when})")
+    for r in ready:
+        try:
+            root, warns = trading.call("AddFixedPriceItem", r["item"])
+        except trading.EbayError as e:
+            print(f"  ! {r['folder'].name}: eBay refused: {e}")
+            continue
+        item_id = root.findtext(trading.NS + "ItemID")
+        url = f"https://www.ebay.com/itm/{item_id}"
+        (r["folder"] / "published.json").write_text(json.dumps(
+            {"item_id": item_id, "url": url, "start": r["start"] or "now", "price": r["L"]["price"]}, indent=1))
+        print(f"  listed {r['folder'].name}: {url}  ({when(r['start'])})")
 
 
 if __name__ == "__main__":

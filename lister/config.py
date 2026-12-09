@@ -84,6 +84,7 @@ TITLE_SUFFIX = " (US Seller)"   # appended to every eBay title when it fits in 8
 
 # ---- publishing (publish.py) ----
 SCHEDULE_DAYS = 21          # new listings start this many days out = a "draft" you finish in Seller Hub
+BOX_IN = (10, 8, 6)          # your standard shipping box, inches (length, width, height)
 ITEM_POSTAL_CODE = "94103"  # ZIP the item ships from
 # Your account doesn't use eBay business policies, so these go into each listing directly.
 # (If you ever turn business policies on, put their ids in EBAY_POLICIES and they win.)

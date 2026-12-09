@@ -105,7 +105,7 @@ def _toml_str(v):
 def listing_toml(photos, title, kind, specifics, description):
     """The file you edit before publishing. Everything publish.py sends to eBay comes from here.
     (TOML: top-level keys must come before the [package] / [specifics] sections.)"""
-    from .config import SCHEDULE_DAYS
+    from .config import BOX_IN, SCHEDULE_DAYS
     out = ["# Edit this, then: python3 publish.py <this folder>",
            "# Anything marked TODO must be filled in.", "",
            f"title = {_toml_str(title)}   # max 80 characters",
@@ -117,8 +117,9 @@ def listing_toml(photos, title, kind, specifics, description):
            "photos = [" + ", ".join(_toml_str(p) for p in photos) + "]", "",
            "# Plain text. Blank line = new paragraph, '- ' lines = bullet list.",
            "description = '''", description.replace("'''", '"""'), "'''", "",
-           "[package]   # TODO: packed weight and box size",
-           "weight_lb = 0", "weight_oz = 0", "length_in = 0", "width_in = 0", "height_in = 0", "",
+           "[package]   # TODO: packed weight. Box defaults to your standard box (BOX_IN in config)",
+           "weight_lb = 0", "weight_oz = 0",
+           f"length_in = {BOX_IN[0]}", f"width_in = {BOX_IN[1]}", f"height_in = {BOX_IN[2]}", "",
            "[specifics]"]
     out += [f"{_toml_str(k)} = {_toml_str(v)}" for k, v in specifics.items()]
     return "\n".join(out) + "\n"
