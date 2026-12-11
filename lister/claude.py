@@ -63,6 +63,19 @@ def _image_block(path):
                                         "data": base64.b64encode(buf.getvalue()).decode()}}
 
 
+def _why(proc):
+    """The CLI's reason for failing. With --output-format json/stream-json it goes to stdout
+    (e.g. a usage limit or "please run /login"), not stderr."""
+    for line in reversed(proc.stdout.splitlines()):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and ev.get("type") == "result":
+            return str(ev.get("result") or ev.get("subtype") or ev)[:400]
+    return (proc.stderr.strip() or proc.stdout.strip() or "(no output)")[-400:]
+
+
 def _run_lean(prompt, photos, cwd):
     """One turn: photos inline as image blocks, short system prompt, no tools, no MCP servers."""
     content = [_image_block(Path(cwd) / n) for n in photos]
@@ -74,7 +87,7 @@ def _run_lean(prompt, photos, cwd):
          "--system-prompt", SYSTEM, "--tools", "", "--strict-mcp-config", *_model_args()],
         input=msg + "\n", cwd=cwd, env=_env(), capture_output=True, text=True, timeout=TIMEOUT)
     if proc.returncode != 0:
-        raise RuntimeError(f"lean claude -p failed ({proc.returncode}): {proc.stderr[:400]}")
+        raise RuntimeError(f"lean claude -p failed ({proc.returncode}): {_why(proc)}")
     result = next((json.loads(l) for l in reversed(proc.stdout.splitlines())
                    if l.strip().startswith("{") and json.loads(l).get("type") == "result"), None)
     if not result:
@@ -90,7 +103,7 @@ def _run_tools(prompt, photos, cwd):
          "--output-format", "json", "--allowedTools", "Read", "--strict-mcp-config", *_model_args()],
         cwd=cwd, env=_env(), capture_output=True, text=True, timeout=TIMEOUT)
     if proc.returncode != 0:
-        raise RuntimeError(f"claude -p failed ({proc.returncode}): {proc.stderr[:500]}")
+        raise RuntimeError(f"claude -p failed ({proc.returncode}): {_why(proc)}")
     return json.loads(proc.stdout)
 
 
