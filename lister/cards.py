@@ -151,7 +151,7 @@ def render(folder_name, read, data, photos):
 
     variant_txt = card_no + (" Reverse Holo" if finish == "reverse holo" else "")
     prod = {"name": " ".join(x for x in ["Pokémon", info.get("set", ""), card_name, variant_txt] if x),
-            "category": "Card", "franchise": "Pokémon", "line": info.get("set", ""), "character": card_name,
+            "category": "Pokemon", "franchise": "Pokémon", "line": info.get("set", ""), "character": card_name,
             "variant": variant_txt, "maker": "The Pokémon Company"}
     md = draft_md(f"{card_name or '?'} {card_no}", folder_name, checks, ident, price_md,
                   [f"CCG Individual Cards (id {CARD_CATEGORY})"], [products_row(prod, "")])

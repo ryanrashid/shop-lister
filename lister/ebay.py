@@ -371,5 +371,5 @@ def barcode_kind(code):
     if len(code) == 13 and code[:2] in ("45", "49"):
         return "JAN"
     if len(code) == 12 or code.startswith("0"):
-        return "UPC (distributor)"
+        return "UPC"
     return "Other"
