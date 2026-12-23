@@ -136,7 +136,19 @@ def description_html(text):
 
 def item_xml(L, photo_urls, cfg):
     """L = parsed listing.toml; cfg = dict with category_id, postal_code, policies, condition_id, schedule."""
-    pk = L["package"]
+    pk = L.get("package") or {}
+    package = (
+        "<ShippingPackageDetails><MeasurementUnit>English</MeasurementUnit>"
+        f"<WeightMajor unit=\"lbs\">{int(pk['weight_lb'])}</WeightMajor>"
+        f"<WeightMinor unit=\"oz\">{int(pk['weight_oz'])}</WeightMinor>"
+        f"<PackageLength unit=\"inches\">{pk['length_in']}</PackageLength>"
+        f"<PackageWidth unit=\"inches\">{pk['width_in']}</PackageWidth>"
+        f"<PackageDepth unit=\"inches\">{pk['height_in']}</PackageDepth>"
+        "</ShippingPackageDetails>")
+    # trading cards: ConditionID 4000 (Ungraded) needs the card-condition descriptor
+    descr = "".join(f"<ConditionDescriptor><Name>{xesc(n)}</Name><Value>{xesc(v)}</Value></ConditionDescriptor>"
+                    for n, v in cfg.get("condition_descriptors", []))
+    descr = f"<ConditionDescriptors>{descr}</ConditionDescriptors>" if descr else ""
     specifics = "".join(
         f"<NameValueList><Name>{xesc(k)}</Name><Value>{xesc(str(v))}</Value></NameValueList>"
         for k, v in L.get("specifics", {}).items() if str(v).strip())
@@ -148,7 +160,7 @@ def item_xml(L, photo_urls, cfg):
         f"<Description><![CDATA[{description_html(L['description'])}]]></Description>"
         f"<PrimaryCategory><CategoryID>{cfg['category_id']}</CategoryID></PrimaryCategory>"
         f"<StartPrice currencyID=\"USD\">{float(L['price']):.2f}</StartPrice>"
-        f"<ConditionID>{cfg['condition_id']}</ConditionID>"
+        f"<ConditionID>{cfg['condition_id']}</ConditionID>{descr}"
         "<Country>US</Country><Currency>USD</Currency>"
         f"<PostalCode>{xesc(cfg['postal_code'])}</PostalCode>"
         "<ListingDuration>GTC</ListingDuration><ListingType>FixedPriceItem</ListingType>"
@@ -156,13 +168,7 @@ def item_xml(L, photo_urls, cfg):
         f"<PictureDetails>{pics}</PictureDetails>"
         f"<ItemSpecifics>{specifics}</ItemSpecifics>"
         f"{_policies_xml(cfg)}"
-        "<ShippingPackageDetails><MeasurementUnit>English</MeasurementUnit>"
-        f"<WeightMajor unit=\"lbs\">{int(pk['weight_lb'])}</WeightMajor>"
-        f"<WeightMinor unit=\"oz\">{int(pk['weight_oz'])}</WeightMinor>"
-        f"<PackageLength unit=\"inches\">{pk['length_in']}</PackageLength>"
-        f"<PackageWidth unit=\"inches\">{pk['width_in']}</PackageWidth>"
-        f"<PackageDepth unit=\"inches\">{pk['height_in']}</PackageDepth>"
-        "</ShippingPackageDetails>"
+        f"{package}"
         f"{sched}"
         "</Item>")
 
@@ -179,9 +185,10 @@ def _policies_xml(cfg):
     sh, rt = cfg["shipping"], cfg["returns"]
     # Calculated rates use Item.PostalCode + ShippingPackageDetails; eBay no longer accepts
     # CalculatedShippingRate.OriginatingPostalCode (error 219451).
+    env = cfg.get("envelope")   # eBay Standard Envelope: still calculated, just another service code
     ship = ("<ShippingDetails><ShippingType>Calculated</ShippingType>"
             "<ShippingServiceOptions><ShippingServicePriority>1</ShippingServicePriority>"
-            f"<ShippingService>{sh['service']}</ShippingService></ShippingServiceOptions>"
+            f"<ShippingService>{env['service'] if env else sh['service']}</ShippingService></ShippingServiceOptions>"
             + ("<GlobalShipping>true</GlobalShipping>" if sh.get("intl_ebay_international_shipping") else "")
             + "</ShippingDetails>"
             f"<DispatchTimeMax>{int(sh['handling_days'])}</DispatchTimeMax>")

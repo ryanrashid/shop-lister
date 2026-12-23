@@ -105,3 +105,18 @@ CONDITION_ID = 1000         # eBay "New"
 CLAUDE_MODEL = "sonnet"     # cheaper on Pro limits than Opus; set "opus" (or "") to compare/revert
 CLAUDE_LEAN = True          # photos sent inline, own short system prompt, no tools/MCP: ~1 turn per call
 CLAUDE_IMAGE_MAX = 1568     # px; Claude downsizes larger images anyway, so bigger only costs upload time
+
+# ---- Trading cards (cards.py) ----
+CARD_CATEGORY = "183454"    # eBay: CCG Individual Cards
+CARD_BATCH = 5              # cards per Claude call (fewer calls = less fixed prompt overhead)
+CARD_LANG = "en"            # TCGdex language for lookups ("ja" for Japanese cards)
+ENVELOPE_UNDER = 20.00      # research value under this -> eBay Standard Envelope (eBay's own limit is < $20)
+# eBay Standard Envelope, calculated like Ground Advantage (eBay works out the buyer's cost: ~$0.78 at 1 oz)
+ENVELOPE = {"service": "US_eBayStandardEnvelope", "weight_oz": 1, "length_in": 6.5, "width_in": 3.6, "height_in": 0.25}
+CARD_BACK_BLUE = 0.35       # cards.py split: share of deep blue that marks a photo as a card back (calibrate on real photos)
+CARD_MAILER = {"weight_oz": 2, "length_in": 7, "width_in": 5, "height_in": 1}   # bubble mailer, $20+ cards: GUESS, edit
+# Ungraded card condition -> eBay condition descriptor 40001 (ConditionID 4000 = Ungraded)
+CARD_CONDITIONS = {"NM": ("400010", "Near Mint or Better"), "LP": ("400015", "Lightly Played (Excellent)"),
+                   "MP": ("400016", "Moderately Played (Very Good)"), "HP": ("400017", "Heavily Played (Poor)")}
+CARD_DESCRIPTION_END = ("Ships in a penny sleeve and toploader. See photos for condition: "
+                        "what you see is the exact card you get.")

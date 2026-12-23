@@ -1,4 +1,4 @@
-# claw-lister
+# shop-lister
 
 Photos of a claw-machine prize in, a draft listing out.
 
@@ -18,14 +18,14 @@ Not built yet: crosslist copy for Mercari/Depop/FB.
 ## Setup (each computer, nothing installed globally)
 
 ```bash
-git clone https://github.com/ryanrashid/claw-lister && cd claw-lister
-python3 -m venv .venv            # needs Python 3.11+ (check: python3 --version)
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt    # zxing-cpp + pillow, inside .venv only
+git clone https://github.com/ryanrashid/shop-lister && cd shop-lister
+conda create -n claw python=3.12   # once: a named env, so activating needs no path
+conda activate claw                # every time (conda deactivate when done)
+pip install -r requirements.txt    # zxing-cpp + pillow, inside the env only
 cp .env.example .env               # fill in the eBay Production App ID + Cert ID
 ```
 
-Run the scripts with the venv active (or call `.venv/bin/python list.py` directly).
+Run the scripts with the env active, using `python` (not `python3`, which may point at another Python).
 
 **Claude CLI.** If `claude` already works in your terminal, nothing to do. Otherwise install it
 inside the project instead of globally, log in once, and point `.env` at it:
@@ -91,3 +91,27 @@ How each step works (code, APIs, logic): see [ARCHITECTURE.md](ARCHITECTURE.md).
 | `lister/draft.py` | draft.md / listing.toml / draft.json |
 | `publish.py`, `lister/trading.py` | photo upload, dry run, listing (Trading API) |
 | `auth.py`, `lister/auth.py` | eBay sign-in, business policies |
+
+## Trading cards (`cards.py`)
+
+Shoot each card **front, then back, then any close-ups**, and dump all the photos in one folder
+(outside the inbox, e.g. `~/Listings/cards/dump`):
+
+```bash
+python cards.py split ~/Listings/cards/dump        # shows the grouping + blue score per photo; moves nothing
+python cards.py split ~/Listings/cards/dump --go   # moves them into one inbox folder per card (…-01-card)
+python cards.py --limit 5                          # draft the first 5; prints Claude tokens per card
+python cards.py                                    # draft the rest
+```
+
+Backs are found without AI (the deep blue of a Pokémon card back, threshold `CARD_BACK_BLUE`); the
+photo right before each back is that card's front. Fix a wrong group by moving a file between folders.
+You can also make `-card` folders by hand (front first, or name it `front.jpg`); list.py skips them.
+
+- Claude reads only the front (name / number / finish), 5 cards per call (`CARD_BATCH`).
+  [TCGdex](https://tcgdex.dev) (free, no key) identifies the card and gives the TCGplayer market
+  price; eBay gives active raw-card listings. All photos go on the listing, front first.
+- Writes `listing.toml` + `draft.md` into each card's folder. Price defaults to the TCGplayer market
+  price. Under $20 → `shipping = "envelope"` (eBay Standard Envelope, calculated like Ground Advantage: ~$0.78 at 1 oz),
+  else `"ground"` with the `CARD_MAILER` size. Set `card_condition` (NM/LP/MP/HP) yourself.
+- Then `python publish.py --all`, same as figures. Graded cards aren't supported yet.

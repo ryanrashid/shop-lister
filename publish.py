@@ -22,12 +22,12 @@ try:
     import tomllib
 except ImportError:   # Python < 3.11
     sys.exit(f"This is Python {sys.version.split()[0]} at {sys.executable}.\n"
-             "publish.py needs the project's Python 3.12: run `conda activate ./.venv` first "
-             "(or call `.venv/bin/python publish.py ...`).")
+             "publish.py needs the project's Python 3.12: run `conda activate claw` first, "
+             "then use `python`, not `python3`.")
 
 from lister import trading
-from lister.config import (BOX_IN, CONDITION_ID, EBAY_CATEGORIES, EBAY_POLICIES, ITEM_POSTAL_CODE,
-                           RETURNS, SHIPPING, inbox, load_env)
+from lister.config import (BOX_IN, CARD_CONDITIONS, CONDITION_ID, EBAY_CATEGORIES, EBAY_POLICIES, ENVELOPE,
+                           ENVELOPE_UNDER, ITEM_POSTAL_CODE, RETURNS, SHIPPING, inbox, load_env)
 from lister.draft import BBTS_PLACEHOLDER, OTHER_PLACEHOLDER
 
 
@@ -39,6 +39,14 @@ def category_id(L):
     return c if c.isdigit() else None
 
 
+def is_card(L):
+    return "card_condition" in L
+
+
+def envelope(L):
+    return str(L.get("shipping", "")).lower() == "envelope"
+
+
 def problems(L):
     p = []
     if not L.get("title") or len(L["title"]) > 80:
@@ -46,10 +54,16 @@ def problems(L):
     if not L.get("price") or float(L["price"]) <= 0:
         p.append("price is not set")
     pk = L.get("package", {})
-    if float(pk.get("weight_lb", 0)) * 16 + float(pk.get("weight_oz", 0)) <= 0:
-        p.append("package weight is not set")
-    if any(float(pk.get(k, 0)) <= 0 for k in ("length_in", "width_in", "height_in")):
-        p.append("package size is not set")
+    if is_card(L) and str(L.get("card_condition", "")).upper() not in CARD_CONDITIONS:
+        p.append(f"card_condition must be one of {', '.join(CARD_CONDITIONS)}")
+    if envelope(L):
+        if L.get("price") and float(L["price"]) >= ENVELOPE_UNDER:
+            p.append(f'shipping = "envelope" needs a price under ${ENVELOPE_UNDER:.0f} (eBay rule); use "ground"')
+    else:
+        if float(pk.get("weight_lb", 0)) * 16 + float(pk.get("weight_oz", 0)) <= 0:
+            p.append("package weight is not set")
+        if any(float(pk.get(k, 0)) <= 0 for k in ("length_in", "width_in", "height_in")):
+            p.append("package size is not set")
     if any(x in L.get("description", "") for x in ("TODO", BBTS_PLACEHOLDER, OTHER_PLACEHOLDER)):
         p.append("description still has TODO / the BBTS placeholder")
     if any("TODO" in str(v) for v in L.get("specifics", {}).values()):
@@ -129,7 +143,11 @@ def prepare(folder, force):
         raise Skip("no listing.toml (run list.py first)")
     if (folder / "published.json").exists() and not force:
         raise Skip(f"already listed: {json.loads((folder / 'published.json').read_text()).get('url')} (--force to list again)")
-    L = with_default_box(tomllib.loads(lt.read_text()))
+    L = tomllib.loads(lt.read_text())
+    if envelope(L):   # envelope weight/size come from config, whatever [package] says
+        L["package"] = {"weight_lb": 0, **{k: ENVELOPE[k] for k in ("weight_oz", "length_in", "width_in", "height_in")}}
+    elif not is_card(L):   # cards on "ground" carry their own mailer size
+        L = with_default_box(L)
     bad = problems(L) + photo_problems(folder, L.get("photos", []))
     if bad:
         raise Skip("fix these in listing.toml / config first:\n      - " + "\n      - ".join(bad))
@@ -138,7 +156,11 @@ def prepare(folder, force):
     start = (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.000Z") if days else ""
     cfg = {"category_id": category_id(L), "postal_code": ITEM_POSTAL_CODE,
            "policies": EBAY_POLICIES, "shipping": SHIPPING, "returns": RETURNS,
-           "condition_id": int(L.get("condition_id", CONDITION_ID)), "schedule": start}
+           "condition_id": int(L.get("condition_id", CONDITION_ID)), "schedule": start,
+           "envelope": ENVELOPE if envelope(L) else None}
+    if is_card(L):   # ungraded card: ConditionID 4000 + eBay's card-condition descriptor (40001)
+        cfg["condition_id"] = 4000
+        cfg["condition_descriptors"] = [("40001", CARD_CONDITIONS[str(L["card_condition"]).upper()][0])]
 
     print(f"  {L['title']}")
     urls = upload_photos(folder, L["photos"])

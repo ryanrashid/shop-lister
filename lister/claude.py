@@ -243,3 +243,22 @@ Reply with ONLY a JSON object:
   "ebay_title": "", "item_specifics": {{}}, "intro_hook": "", "intro_line": "",
   "lot_search_query": "", "box_facts": [], "uncertain": []}}"""
     return ask_json(prompt, photo_names, cwd, "clean_up_lot")
+
+
+def read_cards(photo_names, cwd):
+    """Several trading cards, one photo each (front): read what's printed. Prices/sets come from TCGdex."""
+    prompt = """You are reading Pokémon trading cards for an eBay seller. Each attached photo shows ONE card (front).
+<<PHOTOS>>
+For each photo, in order, read what is printed on the card:
+- name: the card name exactly as printed at the top, including suffixes like "ex", "V", "VMAX", "GX" (e.g. "Charizard ex"). For Trainer/Energy cards, the card's title.
+- number: the collector number before the slash at the bottom (e.g. "199" from "199/165"; keep letters like "TG05" or "SWSH050").
+- set_total: the number after the slash ("165"), or "" if there is none.
+- set_code: the small set abbreviation printed next to the number on newer cards (e.g. "MEW", "OBF"), or "".
+- finish: "normal", "holo" (the artwork is shiny), "reverse holo" (the card body around the artwork is shiny, the art isn't), or "1st edition". Full-art/textured cards count as "holo".
+- language: the card's language in English (e.g. "English", "Japanese").
+- uncertain: anything you couldn't read clearly (glare, blur, cut off), else "".
+Don't guess a number you can't read: leave it "" and say so in uncertain.
+
+Reply with ONLY a JSON object:
+{"cards": [{"photo": "file name", "name": "", "number": "", "set_total": "", "set_code": "", "finish": "", "language": "", "uncertain": ""}]}"""
+    return ask_json(prompt, photo_names, cwd, f"read_cards x{len(photo_names)}").get("cards", [])

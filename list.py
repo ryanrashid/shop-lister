@@ -2,6 +2,7 @@
 """list.py — photos in, draft listings out.
 
 Put each item's photos in its own folder inside the inbox (default ~/Listings/inbox).
+Folders ending in -card are trading cards: use cards.py for those.
 A folder whose name ends in -lot (e.g. dandadan-keychains-lot) is ONE listing for several items,
 each with its own barcode: every barcode is looked up and the draft prices singles vs. the lot.
 Web/stock images of the figure go in a stock/ subfolder: they're added to the listing
@@ -108,12 +109,13 @@ def render_only(folder):
 
 
 def main():
+    from lister.cards import is_card_folder
     load_env()
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     redo = "--redo" in sys.argv
     if "--render" in sys.argv:
         folders = [Path(a).expanduser() for a in args] or sorted(
-            p for p in inbox().iterdir() if p.is_dir() and (p / "draft.json").exists())
+            p for p in inbox().iterdir() if p.is_dir() and (p / "draft.json").exists() and not is_card_folder(p))
         for f in folders:
             print(f"\n=== {f.name}")
             render_only(f)
@@ -125,7 +127,7 @@ def main():
         if not root.exists():
             root.mkdir(parents=True)
             sys.exit(f"Created {root}. Put one folder of photos per item in it and run again.")
-        folders = sorted(p for p in root.iterdir() if p.is_dir())
+        folders = sorted(p for p in root.iterdir() if p.is_dir() and not is_card_folder(p))   # -card: cards.py
     todo = [f for f in folders if redo or not (f / "draft.md").exists()]
     if not todo:
         print("Nothing to do (every folder already has a draft.md; use --redo to rebuild).")
