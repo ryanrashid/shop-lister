@@ -90,7 +90,6 @@ ITEM_POSTAL_CODE = "94103"  # ZIP the item ships from
 # (If you ever turn business policies on, put their ids in EBAY_POLICIES and they win.)
 EBAY_POLICIES = {"shipping": "", "payment": "", "returns": ""}
 SHIPPING = {
-    "service": "USPSParcel",            # eBay's code for USPS Ground Advantage; buyer pays, calculated
     "handling_days": 2,
     "intl_ebay_international_shipping": True,
 }
@@ -99,24 +98,34 @@ RETURNS = {
     "intl_via_ebay_international_shipping": True,   # accepted within 30 days, eBay handles it
     "intl_days": 30,
 }
-CONDITION_ID = 1000         # eBay "New"
+# listing.toml `condition` -> (eBay ConditionID, condition descriptors). Figures use New/New other/Used;
+# cards use NM/LP/MP/HP (eBay: 4000 Ungraded + card-condition descriptor 40001).
+CONDITIONS = {
+    "New": (1000, []), "New other": (1500, []), "Used": (3000, []),
+    "NM": (4000, [("40001", "400010")]),   # Near Mint or Better
+    "LP": (4000, [("40001", "400015")]),   # Lightly Played (Excellent)
+    "MP": (4000, [("40001", "400016")]),   # Moderately Played (Very Good)
+    "HP": (4000, [("40001", "400017")]),   # Heavily Played (Poor)
+}
+# listing.toml `shipping` -> eBay service code. Both are calculated: buyer pays by weight/size + ZIP.
+SHIPPING_SERVICES = {"ground": "USPSParcel",                  # USPS Ground Advantage
+                     "envelope": "US_eBayStandardEnvelope"}   # eBay Standard Envelope: cards, price under $20
 
 # ---- Claude usage (list.py) ----
 CLAUDE_MODEL = "sonnet"     # cheaper on Pro limits than Opus; set "opus" (or "") to compare/revert
 CLAUDE_LEAN = True          # photos sent inline, own short system prompt, no tools/MCP: ~1 turn per call
 CLAUDE_IMAGE_MAX = 1568     # px; Claude downsizes larger images anyway, so bigger only costs upload time
 
-# ---- Trading cards (cards.py) ----
+# ---- Trading cards (-card folders) ----
 CARD_CATEGORY = "183454"    # eBay: CCG Individual Cards
 CARD_BATCH = 5              # cards per Claude call (fewer calls = less fixed prompt overhead)
 CARD_LANG = "en"            # TCGdex language for lookups ("ja" for Japanese cards)
-ENVELOPE_UNDER = 20.00      # research value under this -> eBay Standard Envelope (eBay's own limit is < $20)
-# eBay Standard Envelope, calculated like Ground Advantage (eBay works out the buyer's cost: ~$0.78 at 1 oz)
-ENVELOPE = {"service": "US_eBayStandardEnvelope", "weight_oz": 1, "length_in": 6.5, "width_in": 3.6, "height_in": 0.25}
-CARD_BACK_BLUE = 0.35       # cards.py split: share of deep blue that marks a photo as a card back (calibrate on real photos)
+ENVELOPE_UNDER = 20.00      # price under this -> shipping = "envelope" (eBay's own limit is < $20)
+ENVELOPE = {"weight_oz": 1, "length_in": 6.5, "width_in": 3.6, "height_in": 0.25}   # card in envelope: ~$0.78 to the buyer
+CARD_BACK_BLUE = 0.08       # list.py split: blue share that marks a card back. First real test: backs 0.15-0.23, fronts 0.00-0.02
 CARD_MAILER = {"weight_oz": 2, "length_in": 7, "width_in": 5, "height_in": 1}   # bubble mailer, $20+ cards: GUESS, edit
-# Ungraded card condition -> eBay condition descriptor 40001 (ConditionID 4000 = Ungraded)
-CARD_CONDITIONS = {"NM": ("400010", "Near Mint or Better"), "LP": ("400015", "Lightly Played (Excellent)"),
-                   "MP": ("400016", "Moderately Played (Very Good)"), "HP": ("400017", "Heavily Played (Poor)")}
+# Price per condition as a share of the Near Mint price (TCGdex/TCGplayer gives NM only).
+# A common shop rule of thumb; change to taste.
+CARD_CONDITION_PRICE = {"NM": 1.00, "LP": 0.80, "MP": 0.60, "HP": 0.30}
 CARD_DESCRIPTION_END = ("Ships in a penny sleeve and toploader. See photos for condition: "
                         "what you see is the exact card you get.")

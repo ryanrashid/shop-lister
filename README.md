@@ -11,7 +11,7 @@ Photos of a claw-machine prize in, a draft listing out.
 3. **Clean up** — Claude checks the eBay matches against your photos and writes the name (house format), an 80-char eBay title, and item specifics.
 4. **Draft** — `listing.toml`: the listing you edit (title, specifics, your intro line, a slot for the BBTS description, price, package). `draft.md`: research to read alongside it (things to check, box facts, price snapshot, a Products row to paste into the Shop Ledger).
 
-5. **Publish** — you finish `listing.toml` (price, package weight, description; box size defaults to your 10×8×6 box); `publish.py` uploads the photos, does an eBay dry run (errors + fees), then creates the listing *scheduled 21 days out*, so it waits under Seller Hub > Scheduled as a de-facto draft.
+5. **Publish** — you finish `listing.toml` (check the suggested price, add package weight, finish the description; the draft already wrote your 10×8×6 box); `publish.py` uploads the photos, does an eBay dry run (errors + fees), then creates the listing *scheduled 21 days out*, so it waits under Seller Hub > Scheduled as a de-facto draft.
 
 Not built yet: crosslist copy for Mercari/Depop/FB.
 
@@ -56,7 +56,7 @@ The `.env` keys can only read public listings. Listing for you needs a one-time 
 python3 list.py                     # every inbox folder without a draft.md
 python3 list.py ~/Listings/inbox/x  # specific folders
 python3 list.py --redo              # redo the research (eBay + Claude) for existing drafts
-python3 list.py --render            # rebuild draft.md / listing.new.toml from saved research: no eBay, no Claude
+python3 list.py --render            # rebuild draft.md / listing.toml (overwritten) from saved research: no eBay, no Claude
 python3 lookup.py 4580779532934     # quick eBay check, no photos / no Claude
 python3 lookup.py "desktop cute hitagi"
 python3 auth.py                     # once: eBay sign-in, prints your business policies
@@ -67,8 +67,8 @@ python3 publish.py --all                         # every inbox folder with a lis
 
 **Fees in the dry run are eBay's estimate.** eBay's docs say Verify calls may leave out discounts, and the free monthly listing allowance isn't reliably applied there, so a $0.35 insertion fee can show even when you have free listings left. Check the real charge in Seller Hub > Payments after listing.
 
-Each item folder ends up with `draft.md` (read), `listing.toml` (edit; `--redo` won't overwrite it,
-it writes `listing.new.toml` instead), and after publishing `published.json` + `.photos.json`.
+Each item folder ends up with `draft.md` (read), `listing.toml` (edit; `--redo` / `--render`
+overwrite it, so redo before you edit), and after publishing `published.json` + `.photos.json`.
 
 One folder per item. If a folder has two different barcodes, it warns: split it.
 
@@ -92,26 +92,32 @@ How each step works (code, APIs, logic): see [ARCHITECTURE.md](ARCHITECTURE.md).
 | `publish.py`, `lister/trading.py` | photo upload, dry run, listing (Trading API) |
 | `auth.py`, `lister/auth.py` | eBay sign-in, business policies |
 
-## Trading cards (`cards.py`)
+## Trading cards (`-card` folders)
 
-Shoot each card **front, then back, then any close-ups**, and dump all the photos in one folder
-(outside the inbox, e.g. `~/Listings/cards/dump`):
+Same `list.py` / `publish.py` flow as figures. Shoot each card **front, then back, then any
+close-ups** (close-ups always after the back), and dump all the photos in one folder (outside the
+inbox, e.g. `~/Listings/cards/dump`):
 
 ```bash
-python cards.py split ~/Listings/cards/dump        # shows the grouping + blue score per photo; moves nothing
-python cards.py split ~/Listings/cards/dump --go   # moves them into one inbox folder per card (…-01-card)
-python cards.py --limit 5                          # draft the first 5; prints Claude tokens per card
-python cards.py                                    # draft the rest
+python list.py split ~/Listings/cards/dump        # shows the grouping + blue score per photo; moves nothing
+python list.py split ~/Listings/cards/dump --go   # moves them into one inbox folder per card (…-01-card)
+python list.py --limit 5                          # draft the next 5; prints Claude tokens per card
+python list.py                                    # draft everything left (figures and cards)
 ```
 
-Backs are found without AI (the deep blue of a Pokémon card back, threshold `CARD_BACK_BLUE`); the
-photo right before each back is that card's front. Fix a wrong group by moving a file between folders.
-You can also make `-card` folders by hand (front first, or name it `front.jpg`); list.py skips them.
+- Backs are found without AI (the blue of a Pokémon card back, `CARD_BACK_BLUE`); the photo right
+  before each back is that card's front. Fix a wrong group by moving a file between folders.
+- Claude reads only the front (name, number, finish, a condition guess), 5 cards per call
+  (`CARD_BATCH`). [TCGdex](https://tcgdex.dev) (free, no key) identifies the card and gives the
+  TCGplayer NM price; eBay gives active raw-card listings.
+- `listing.toml` price = NM price × `CARD_CONDITION_PRICE` for Claude's condition guess; the full
+  table is in draft.md. You set `condition` (NM/LP/MP/HP) and check the price matches it.
+- Under $20 → `shipping = "envelope"` with the `ENVELOPE` size, else `"ground"` with `CARD_MAILER`.
+  Graded cards aren't supported yet.
 
-- Claude reads only the front (name / number / finish), 5 cards per call (`CARD_BATCH`).
-  [TCGdex](https://tcgdex.dev) (free, no key) identifies the card and gives the TCGplayer market
-  price; eBay gives active raw-card listings. All photos go on the listing, front first.
-- Writes `listing.toml` + `draft.md` into each card's folder. Price defaults to the TCGplayer market
-  price. Under $20 → `shipping = "envelope"` (eBay Standard Envelope, calculated like Ground Advantage: ~$0.78 at 1 oz),
-  else `"ground"` with the `CARD_MAILER` size. Set `card_condition` (NM/LP/MP/HP) yourself.
-- Then `python publish.py --all`, same as figures. Graded cards aren't supported yet.
+## listing.toml (same fields for everything)
+
+`title`, `price` (suggested, your call), `category` (Figure / Plush / eBay id), `condition`
+(New, New other, Used for items; NM, LP, MP, HP for cards), `shipping` (ground / envelope),
+`schedule_days`, `photos`, `description`, `[package]` (always complete: publish.py fills nothing in),
+`[specifics]`. Everything else (price research, condition hints, eBay comps) is in `draft.md`.

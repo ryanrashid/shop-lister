@@ -256,9 +256,11 @@ For each photo, in order, read what is printed on the card:
 - set_code: the small set abbreviation printed next to the number on newer cards (e.g. "MEW", "OBF"), or "".
 - finish: "normal", "holo" (the artwork is shiny), "reverse holo" (the card body around the artwork is shiny, the art isn't), or "1st edition". Full-art/textured cards count as "holo".
 - language: the card's language in English (e.g. "English", "Japanese").
-- uncertain: anything you couldn't read clearly (glare, blur, cut off), else "".
+- condition_guess: your rough guess at the card's condition from this front photo: "NM" (no visible wear), "LP" (minor edge/corner whitening or light scratches), "MP" (clear whitening, scuffs, a small bend), or "HP" (creases, heavy wear, water damage). A hint for the owner, who decides.
+- condition_note: the wear you can see that the guess is based on, in a few words (e.g. "crease across the middle, edge whitening"), or "" if none.
+- uncertain: anything you couldn't read clearly (glare, blur, cut off), else "". Wear goes in condition_note, not here.
 Don't guess a number you can't read: leave it "" and say so in uncertain.
 
 Reply with ONLY a JSON object:
-{"cards": [{"photo": "file name", "name": "", "number": "", "set_total": "", "set_code": "", "finish": "", "language": "", "uncertain": ""}]}"""
+{"cards": [{"photo": "file name", "name": "", "number": "", "set_total": "", "set_code": "", "finish": "", "language": "", "condition_guess": "", "condition_note": "", "uncertain": ""}]}"""
     return ask_json(prompt, photo_names, cwd, f"read_cards x{len(photo_names)}").get("cards", [])

@@ -90,7 +90,7 @@ listing.toml (edited) ─▶ publish.py: validate ─▶ Media API photos ─▶
   listing content, so there's one place to edit), `draft.json` (raw inputs/outputs), `listing.toml` (the
   listing itself, to edit; required aspects still missing appear as `TODO (required by eBay)`, which blocks publish: top-level keys
   before `[package]`/`[specifics]` per TOML; strings JSON-escaped, which TOML accepts; description as a
-  `'''` literal block). An existing `listing.toml` is never overwritten; reruns write `listing.new.toml`.
+  `'''` literal block). Reruns (--redo / --render) overwrite `listing.toml`.
 
 ## 5. Publish — `publish.py`, `lister/auth.py`, `lister/trading.py`
 - **User OAuth** (authorization-code): consent URL with the **RuName** as `redirect_uri` (eBay's alias for

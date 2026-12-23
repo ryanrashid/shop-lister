@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
-"""list.py — photos in, draft listings out.
+"""list.py — photos in, draft listings out. One command for figures, lots and trading cards.
 
-Put each item's photos in its own folder inside the inbox (default ~/Listings/inbox).
-Folders ending in -card are trading cards: use cards.py for those.
-A folder whose name ends in -lot (e.g. dandadan-keychains-lot) is ONE listing for several items,
-each with its own barcode: every barcode is looked up and the draft prices singles vs. the lot.
-Web/stock images of the figure go in a stock/ subfolder: they're added to the listing
-after your photos but never read for the barcode or sent to Claude.
-    ~/Listings/inbox/link/IMG_001.jpg ...
-    ~/Listings/inbox/hitagi/IMG_010.jpg ...
+One folder per item inside the inbox (default ~/Listings/inbox). The folder name says what it is:
+    ~/Listings/inbox/hitagi/IMG_010.jpg ...           a figure/plush/other item (barcode -> eBay -> Claude)
+    ~/Listings/inbox/dandadan-keychains-lot/...       ONE listing for several barcoded items
+    ~/Listings/inbox/batch1-03-card/front.jpg ...     a trading card (Claude reads the front -> TCGdex)
+Web/stock images go in a stock/ subfolder: listed after your photos, never sent to Claude.
+
+Cards can start as one pile of photos, shot FRONT, BACK, close-ups..., per card:
+    python list.py split ~/Listings/cards/dump        # show the grouping; moves nothing
+    python list.py split ~/Listings/cards/dump --go   # make one -card inbox folder per card
+
 Then:
-    python3 list.py                 # every folder without a draft yet
-    python3 list.py path/to/folder  # just these folders
-    python3 list.py --redo          # redo the research (barcode, eBay, Claude) for existing drafts too
-    python3 list.py --render        # rebuild draft.md / listing.new.toml from saved draft.json: no Claude
+    python list.py                  # every folder without a draft yet
+    python list.py path/to/folder   # just these folders
+    python list.py --limit 5        # only the next 5 (try things out / measure usage)
+    python list.py --redo           # redo the research for folders that already have a draft
+    python list.py --render         # rebuild draft.md / listing.toml from saved research: no Claude
+(--redo and --render overwrite listing.toml.)
 
-For each folder: read barcode from the photos (or have Claude read the box) ->
-eBay lookup -> Claude cleans it up against the photos -> writes draft.md + draft.json there.
+Writes draft.md (research, read it) + listing.toml (exactly what gets listed, edit it) + draft.json.
 """
 import sys
 from pathlib import Path
@@ -109,17 +112,17 @@ def render_only(folder):
 
 
 def main():
-    from lister.cards import is_card_folder
+    from lister import cards, cardsplit
+    from lister.claude import USAGE_LOG
     load_env()
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    redo = "--redo" in sys.argv
-    if "--render" in sys.argv:
-        folders = [Path(a).expanduser() for a in args] or sorted(
-            p for p in inbox().iterdir() if p.is_dir() and (p / "draft.json").exists() and not is_card_folder(p))
-        for f in folders:
-            print(f"\n=== {f.name}")
-            render_only(f)
-        return
+    argv = sys.argv[1:]
+    args = [a for i, a in enumerate(argv) if not a.startswith("--") and not (i and argv[i - 1] == "--limit")]
+    if args and args[0] == "split":
+        if len(args) < 2:
+            sys.exit(__doc__)
+        return cardsplit.run(Path(args[1]).expanduser(), "--go" in argv)
+    limit = int(argv[argv.index("--limit") + 1]) if "--limit" in argv else None
+
     if args:
         folders = [Path(a).expanduser() for a in args]
     else:
@@ -127,16 +130,40 @@ def main():
         if not root.exists():
             root.mkdir(parents=True)
             sys.exit(f"Created {root}. Put one folder of photos per item in it and run again.")
-        folders = sorted(p for p in root.iterdir() if p.is_dir() and not is_card_folder(p))   # -card: cards.py
-    todo = [f for f in folders if redo or not (f / "draft.md").exists()]
+        folders = sorted(p for p in root.iterdir() if p.is_dir())
+
+    if "--render" in argv:
+        todo = [f for f in folders if (f / "draft.json").exists()][:limit]
+        for f in todo:
+            if cards.is_card_folder(f):
+                cards.render_only(f)
+            else:
+                print(f"\n=== {f.name}")
+                render_only(f)
+        return
+
+    todo = [f for f in folders if "--redo" in argv or not (f / "draft.md").exists()][:limit]
     if not todo:
         print("Nothing to do (every folder already has a draft.md; use --redo to rebuild).")
+        return
+    card_folders = [f for f in todo if cards.is_card_folder(f)]
     for f in todo:
+        if f in card_folders:
+            continue
         print(f"\n=== {f.name}")
         try:
             process(f)
         except Exception as e:   # one bad item shouldn't stop the batch
             print(f"  ! failed: {e}")
+    usage_before = len(USAGE_LOG)   # figures' usage was saved (and cleared) per item by draft.save
+    if card_folders:
+        made, flagged = cards.process_batch(card_folders)
+        u = USAGE_LOG[usage_before:]
+        if u and made:
+            total = sum(x["input"] + x["cache_write"] + x["cache_read"] + x["output"] for x in u)
+            print(f"\ncards: {made} drafted, {flagged} with something to check; "
+                  f"Claude {total:,} tokens (~{total // made:,} per card)")
+        USAGE_LOG.clear()
 
 
 if __name__ == "__main__":

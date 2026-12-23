@@ -3,9 +3,9 @@ and one folder per card gets a listing.toml (same publish.py flow as figures).""
 import json, re
 
 from . import ebay, tcgdex
-from .config import (CARD_CATEGORY, CARD_CONDITIONS, CARD_DESCRIPTION_END, CARD_MAILER, ENVELOPE,
-                     ENVELOPE_UNDER, SCHEDULE_DAYS, TITLE_SUFFIX)
-from .draft import _toml_str, price_lines
+from .config import (CARD_CATEGORY, CARD_CONDITION_PRICE, CARD_DESCRIPTION_END, CARD_MAILER, ENVELOPE,
+                     ENVELOPE_UNDER, TITLE_SUFFIX)
+from .draft import listing_toml, price_lines
 
 GRADED = re.compile(r"\b(psa|bgs|cgc|sgc|beckett|graded|slab|tag \d)\b", re.I)
 
@@ -77,7 +77,13 @@ def build(read, photos, folder):
     items, prices = comps(info.get("name") or name, num, total) if (name and num) else ([], {})
     ebay_med = _us_median(prices)
 
-    value = tcg_price if tcg_price is not None else ebay_med
+    g, why = str(read.get("condition_guess", "")).upper(), read.get("condition_note", "")
+    guess = (f". Claude's guess from the front: {g}" + (f" ({why})" if why else "")) if g in CARD_CONDITION_PRICE else ""
+    # NM price -> price per condition, our own fixed percentages (CARD_CONDITION_PRICE in config)
+    base = tcg_price if tcg_price is not None else ebay_med
+    base_src = "TCGplayer NM" if tcg_price is not None else "eBay US median (mixed conditions)"
+    by_cond = {c: round(base * f, 2) for c, f in CARD_CONDITION_PRICE.items()} if base is not None else {}
+    value = by_cond.get(g if g in by_cond else "NM")
     envelope = value is not None and value < ENVELOPE_UNDER
     if value is None:
         flags.append("no price found anywhere: set price and shipping by hand")
@@ -100,32 +106,16 @@ def build(read, photos, folder):
     desc = (f"{info.get('name') or name} {card_no} from {info.get('set') or 'TODO set'}"
             + (f" ({info['year']})" if info.get("year") else "") + ". Pokémon TCG, "
             + (read.get("language") or "English") + ", ungraded.\n\n" + CARD_DESCRIPTION_END)
-    suggested = f"{value:.2f}" if value is not None else "0.00"
-    ship = ("# eBay Standard Envelope (buyer pays, calculated from ENVELOPE in config). Must be under $20.\n"
-            'shipping = "envelope"' if envelope else
-            '# USPS Ground Advantage in a bubble mailer, calculated from [package]\nshipping = "ground"')
-    toml = "\n".join([
-        "# Edit this, then: python publish.py <this folder>   (or publish.py --all)",
-        "# Anything marked TODO must be filled in.", "",
-        f"title = {_toml_str(title)}   # max 80 characters",
-        f"price = {suggested}            # suggested. TCGplayer market: "
-        + (f"${tcg_price:.2f}" if tcg_price is not None else "none") + ", eBay US median: "
-        + (f"${ebay_med:.2f}" if ebay_med is not None else "none"),
-        f'category = "{CARD_CATEGORY}"      # CCG Individual Cards',
-        'card_condition = "TODO"  # NM, LP, MP or HP (ungraded)',
-        f"schedule_days = {SCHEDULE_DAYS}",
-        ship,
-        "photos = [" + ", ".join(_toml_str(p) for p in photos) + "]", "",
-        "description = '''", desc.replace("'''", '"""'), "'''", "",
-        "[package]   # only used for shipping = \"ground\"; defaults are CARD_MAILER in config",
-        "weight_lb = 0", f"weight_oz = {CARD_MAILER['weight_oz']}", f"length_in = {CARD_MAILER['length_in']}",
-        f"width_in = {CARD_MAILER['width_in']}", f"height_in = {CARD_MAILER['height_in']}", "",
-        "[specifics]"] + [f"{_toml_str(k)} = {_toml_str(v)}" for k, v in specs.items()]) + "\n"
+    box = ENVELOPE if envelope else CARD_MAILER
+    toml = listing_toml(title, value or 0.0, CARD_CATEGORY, "TODO", "envelope" if envelope else "ground",
+                        photos, desc, {"weight_lb": 0, **box}, specs)
 
     md = [f"# {info.get('name') or name or '?'} {card_no}", "",
           f"_photos: {', '.join(photos)}_", ""]
     if flags:
         md += ["## Check these", ""] + [f"- {f}" for f in flags] + [""]
+    if guess:
+        md += [f"**Condition hint (Claude, front only):** {g}" + (f": {why}" if why else ""), ""]
     md += ["## Card (TCGdex)", ""]
     if info:
         md += [f"- {info['name']} · {info['set']} {card_no} · {info.get('rarity', '')} · {info.get('year', '')} · id `{info['id']}`",
@@ -138,14 +128,18 @@ def build(read, photos, folder):
         md.append("- not found")
     md += ["", f"Claude read: {json.dumps(read, ensure_ascii=False)}", "",
            "## eBay active listings (raw cards; graded slabs left out)", ""] + price_lines(prices)
+    if by_cond:
+        md += ["", f"**Price by condition** ({base_src} × LP {CARD_CONDITION_PRICE['LP']:.0%} / MP {CARD_CONDITION_PRICE['MP']:.0%} / HP {CARD_CONDITION_PRICE['HP']:.0%}): "
+               + " · ".join(f"{c} ${p:.2f}" for c, p in by_cond.items())
+               + f". listing.toml price = the {g if g in by_cond else 'NM'} price."]
     md += ["", f"Shipping picked: {'Standard Envelope' if envelope else 'Ground Advantage'} "
            f"(value {'$%.2f' % value if value is not None else 'unknown'}, envelope under ${ENVELOPE_UNDER:.0f})", ""]
-    rec = {"read": read, "tcgdex": info, "tcg_price": tcg_price, "variant": variant, "ebay_median": ebay_med,
+    rec = {"read": read, "price": value, "tcgdex": info, "tcg_price": tcg_price, "variant": variant, "ebay_median": ebay_med,
            "n_ebay": len(items), "flags": flags}
     return toml, "\n".join(md), rec
 
 
-CARD_SUFFIX = "-card"   # inbox folders ending in this are trading cards (cards.py, not list.py)
+CARD_SUFFIX = "-card"   # inbox folders ending in this are trading cards
 
 
 def is_card_folder(folder):
@@ -170,12 +164,66 @@ def listing_photos(folder):
 def save(folder, read):
     """Write listing.toml / draft.md / draft.json into the card's own folder."""
     toml, md, rec = build(read, listing_photos(folder), folder)
-    lt = folder / "listing.toml"
-    if lt.exists():
-        (folder / "listing.new.toml").write_text(toml)
-        print(f"  ({folder.name}: kept your edited listing.toml; the fresh one is listing.new.toml)")
-    else:
-        lt.write_text(toml)
+    dj = folder / "draft.json"
+    (folder / "listing.toml").write_text(toml)   # --redo means "start over": always overwrite
     (folder / "draft.md").write_text(md)
-    (folder / "draft.json").write_text(json.dumps({"card": True, **rec}, ensure_ascii=False, indent=1))
+    dj.write_text(json.dumps({"card": True, **rec}, ensure_ascii=False, indent=1))
     return rec
+
+
+def process_batch(folders):
+    """Draft these -card folders: Claude reads the fronts CARD_BATCH at a time, then each card is
+    looked up and written. Returns (n drafted, n flagged)."""
+    from . import claude
+    from .config import CARD_BATCH, inbox
+    todo = []
+    for f in folders:
+        front = front_photo(f)
+        if front is None:
+            print(f"\n=== {f.name}\n  no photos, skipping")
+            continue
+        todo.append((f, front))
+    root = inbox()
+    made = flagged = 0
+    for start in range(0, len(todo), CARD_BATCH):
+        chunk = todo[start:start + CARD_BATCH]
+        names = [str(fr.relative_to(root)) if fr.is_relative_to(root) else str(fr) for _, fr in chunk]
+        print(f"\n=== cards: {', '.join(f.name for f, _ in chunk)}")
+        try:
+            reads = claude.read_cards(names, root)
+        except Exception as e:
+            print(f"  ! failed: {e}")
+            continue
+        by_photo = {r.get("photo"): r for r in reads}
+        for i, (folder, _) in enumerate(chunk):
+            r = by_photo.get(names[i]) or (reads[i] if i < len(reads) else None)
+            if not r:
+                print(f"  ! {folder.name}: Claude returned nothing for this card")
+                continue
+            try:
+                rec = save(folder, r)
+            except Exception as e:
+                print(f"  ! {folder.name}: {e}")
+                continue
+            report(folder, r, rec)
+            made += 1
+            flagged += bool(rec["flags"])
+    return made, flagged
+
+
+def report(folder, read, rec):
+    price = rec.get("price")
+    print(f"  {folder.name}: {read.get('name', '?')} {read.get('number', '')}  "
+          + (f"${price:.2f}" if price else "no price")
+          + (f"  ⚠ {len(rec['flags'])} to check" if rec["flags"] else ""))
+
+
+def render_only(folder):
+    """Rebuild from the saved Claude reading: no Claude call (TCGdex/eBay are looked up again)."""
+    saved = folder / "draft.json"
+    if not saved.exists():
+        print(f"  {folder.name}: no draft.json yet; run list.py without --render first")
+        return
+    read = json.loads(saved.read_text()).get("read")
+    rec = save(folder, read)
+    report(folder, read, rec)

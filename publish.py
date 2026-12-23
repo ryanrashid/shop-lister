@@ -26,8 +26,8 @@ except ImportError:   # Python < 3.11
              "then use `python`, not `python3`.")
 
 from lister import trading
-from lister.config import (BOX_IN, CARD_CONDITIONS, CONDITION_ID, EBAY_CATEGORIES, EBAY_POLICIES, ENVELOPE,
-                           ENVELOPE_UNDER, ITEM_POSTAL_CODE, RETURNS, SHIPPING, inbox, load_env)
+from lister.config import (CONDITIONS, EBAY_CATEGORIES, EBAY_POLICIES, ENVELOPE_UNDER, ITEM_POSTAL_CODE, RETURNS,
+                           SHIPPING, SHIPPING_SERVICES, inbox, load_env)
 from lister.draft import BBTS_PLACEHOLDER, OTHER_PLACEHOLDER
 
 
@@ -39,12 +39,15 @@ def category_id(L):
     return c if c.isdigit() else None
 
 
-def is_card(L):
-    return "card_condition" in L
+def condition(L):
+    """listing.toml `condition`; files from before the condition field had condition_id = 1000/1500/3000."""
+    if "condition" not in L and "condition_id" in L:
+        return {v[0]: k for k, v in CONDITIONS.items() if not v[1]}.get(int(L["condition_id"]), "")
+    return str(L.get("condition", ""))
 
 
-def envelope(L):
-    return str(L.get("shipping", "")).lower() == "envelope"
+def shipping(L):
+    return str(L.get("shipping", "ground")).lower()   # files from before the shipping field: ground
 
 
 def problems(L):
@@ -53,17 +56,18 @@ def problems(L):
         p.append(f"title is {len(L.get('title', ''))} characters (1-80)")
     if not L.get("price") or float(L["price"]) <= 0:
         p.append("price is not set")
+    if condition(L) not in CONDITIONS:
+        p.append(f"condition must be one of: {', '.join(CONDITIONS)}")
+    if shipping(L) not in SHIPPING_SERVICES:
+        p.append(f"shipping must be one of: {', '.join(SHIPPING_SERVICES)}")
+    if shipping(L) == "envelope" and L.get("price") and float(L["price"]) >= ENVELOPE_UNDER:
+        p.append(f'shipping = "envelope" needs a price under ${ENVELOPE_UNDER:.0f} (eBay rule); use "ground" '
+                 "and set [package] to your mailer")
     pk = L.get("package", {})
-    if is_card(L) and str(L.get("card_condition", "")).upper() not in CARD_CONDITIONS:
-        p.append(f"card_condition must be one of {', '.join(CARD_CONDITIONS)}")
-    if envelope(L):
-        if L.get("price") and float(L["price"]) >= ENVELOPE_UNDER:
-            p.append(f'shipping = "envelope" needs a price under ${ENVELOPE_UNDER:.0f} (eBay rule); use "ground"')
-    else:
-        if float(pk.get("weight_lb", 0)) * 16 + float(pk.get("weight_oz", 0)) <= 0:
-            p.append("package weight is not set")
-        if any(float(pk.get(k, 0)) <= 0 for k in ("length_in", "width_in", "height_in")):
-            p.append("package size is not set")
+    if float(pk.get("weight_lb", 0)) * 16 + float(pk.get("weight_oz", 0)) <= 0:
+        p.append("package weight is not set")
+    if any(float(pk.get(k, 0)) <= 0 for k in ("length_in", "width_in", "height_in")):
+        p.append("package size is not set")
     if any(x in L.get("description", "") for x in ("TODO", BBTS_PLACEHOLDER, OTHER_PLACEHOLDER)):
         p.append("description still has TODO / the BBTS placeholder")
     if any("TODO" in str(v) for v in L.get("specifics", {}).values()):
@@ -123,15 +127,6 @@ def upload_photos(folder, names):
 
 
 
-def with_default_box(L):
-    """Box size left at 0 (older listing.toml files) -> your standard box from config."""
-    pk = L.setdefault("package", {})
-    for k, v in zip(("length_in", "width_in", "height_in"), BOX_IN):
-        if float(pk.get(k, 0) or 0) <= 0:
-            pk[k] = v
-    return L
-
-
 class Skip(Exception):
     pass
 
@@ -143,24 +138,18 @@ def prepare(folder, force):
         raise Skip("no listing.toml (run list.py first)")
     if (folder / "published.json").exists() and not force:
         raise Skip(f"already listed: {json.loads((folder / 'published.json').read_text()).get('url')} (--force to list again)")
-    L = tomllib.loads(lt.read_text())
-    if envelope(L):   # envelope weight/size come from config, whatever [package] says
-        L["package"] = {"weight_lb": 0, **{k: ENVELOPE[k] for k in ("weight_oz", "length_in", "width_in", "height_in")}}
-    elif not is_card(L):   # cards on "ground" carry their own mailer size
-        L = with_default_box(L)
+    L = tomllib.loads(lt.read_text())   # used exactly as written: nothing is filled in here
     bad = problems(L) + photo_problems(folder, L.get("photos", []))
     if bad:
         raise Skip("fix these in listing.toml / config first:\n      - " + "\n      - ".join(bad))
 
     days = int(L.get("schedule_days", 0))
     start = (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.000Z") if days else ""
+    cond_id, descriptors = CONDITIONS[condition(L)]
     cfg = {"category_id": category_id(L), "postal_code": ITEM_POSTAL_CODE,
            "policies": EBAY_POLICIES, "shipping": SHIPPING, "returns": RETURNS,
-           "condition_id": int(L.get("condition_id", CONDITION_ID)), "schedule": start,
-           "envelope": ENVELOPE if envelope(L) else None}
-    if is_card(L):   # ungraded card: ConditionID 4000 + eBay's card-condition descriptor (40001)
-        cfg["condition_id"] = 4000
-        cfg["condition_descriptors"] = [("40001", CARD_CONDITIONS[str(L["card_condition"]).upper()][0])]
+           "service": SHIPPING_SERVICES[shipping(L)], "schedule": start,
+           "condition_id": cond_id, "condition_descriptors": descriptors}
 
     print(f"  {L['title']}")
     urls = upload_photos(folder, L["photos"])
@@ -170,7 +159,7 @@ def prepare(folder, force):
     except trading.EbayError as e:
         msg = f"eBay rejected the dry run:\n{e}"
         if "ShippingDetails" in str(e) or "ShippingService" in str(e):
-            msg += f"\n\nShipping service in config is '{SHIPPING['service']}'. USPS codes eBay accepts:\n" + \
+            msg += f"\n\nShipping service sent: '{cfg['service']}'. USPS codes eBay accepts:\n" + \
                    "\n".join(f"  {c:32} {d}" for c, d, _ in trading.shipping_services("USPS"))
         raise Skip(msg)
     for w in warns:

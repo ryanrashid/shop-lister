@@ -185,10 +185,9 @@ def _policies_xml(cfg):
     sh, rt = cfg["shipping"], cfg["returns"]
     # Calculated rates use Item.PostalCode + ShippingPackageDetails; eBay no longer accepts
     # CalculatedShippingRate.OriginatingPostalCode (error 219451).
-    env = cfg.get("envelope")   # eBay Standard Envelope: still calculated, just another service code
     ship = ("<ShippingDetails><ShippingType>Calculated</ShippingType>"
             "<ShippingServiceOptions><ShippingServicePriority>1</ShippingServicePriority>"
-            f"<ShippingService>{env['service'] if env else sh['service']}</ShippingService></ShippingServiceOptions>"
+            f"<ShippingService>{cfg['service']}</ShippingService></ShippingServiceOptions>"
             + ("<GlobalShipping>true</GlobalShipping>" if sh.get("intl_ebay_international_shipping") else "")
             + "</ShippingDetails>"
             f"<DispatchTimeMax>{int(sh['handling_days'])}</DispatchTimeMax>")

@@ -102,27 +102,47 @@ def _toml_str(v):
     return json.dumps(str(v), ensure_ascii=False)   # JSON string escapes are valid TOML basic strings
 
 
-def listing_toml(photos, title, kind, specifics, description):
-    """The file you edit before publishing. Everything publish.py sends to eBay comes from here.
-    (TOML: top-level keys must come before the [package] / [specifics] sections.)"""
-    from .config import BOX_IN, SCHEDULE_DAYS
-    out = ["# Edit this, then: python3 publish.py <this folder>",
+def listing_toml(title, price, category, condition, shipping, photos, description, package, specifics):
+    """The file you edit before publishing: exactly what gets listed, nothing else (research is in draft.md).
+    Same fields for figures, lots and cards. TOML: top-level keys must come before [package]/[specifics]."""
+    from .config import CONDITIONS, SCHEDULE_DAYS
+    out = ["# Edit this, then: python publish.py <this folder>   (or publish.py --all)",
            "# Anything marked TODO must be filled in.", "",
            f"title = {_toml_str(title)}   # max 80 characters",
-           "price = 0.00            # TODO  USD, eBay price",
-           f"category = {_toml_str(kind)}      # Figure, Plush, or any eBay category id, e.g. \"178893\"",
-           "condition_id = 1000     # 1000 New, 1500 New other (open box), 3000 Used",
+           f"price = {price:.2f}" + ("            # TODO: no price research found" if not price else "            # USD"),
+           f"category = {_toml_str(category)}   # Figure, Plush, or any eBay category id",
+           f"condition = {_toml_str(condition)}   # {', '.join(CONDITIONS)}",
+           f"shipping = {_toml_str(shipping)}   # ground (USPS Ground Advantage) or envelope (eBay Standard Envelope, under $20)",
            f"schedule_days = {SCHEDULE_DAYS}       # 0 = list right away; otherwise starts this many days out",
-           "# listing order; first = main photo. stock/ = web images (put after yours by default)",
+           "# listing order; first = main photo",
            "photos = [" + ", ".join(_toml_str(p) for p in photos) + "]", "",
            "# Plain text. Blank line = new paragraph, '- ' lines = bullet list.",
            "description = '''", description.replace("'''", '"""'), "'''", "",
-           "[package]   # TODO: packed weight. Box defaults to your standard box (BOX_IN in config)",
-           "weight_lb = 0", "weight_oz = 0",
-           f"length_in = {BOX_IN[0]}", f"width_in = {BOX_IN[1]}", f"height_in = {BOX_IN[2]}", "",
+           "[package]" + ("   # TODO: packed weight" if not (package.get("weight_lb") or package.get("weight_oz")) else ""),
+           f"weight_lb = {package.get('weight_lb', 0)}", f"weight_oz = {package.get('weight_oz', 0)}",
+           f"length_in = {package['length_in']}", f"width_in = {package['width_in']}", f"height_in = {package['height_in']}", "",
            "[specifics]"]
     out += [f"{_toml_str(k)} = {_toml_str(v)}" for k, v in specifics.items()]
     return "\n".join(out) + "\n"
+
+
+def suggested_price(ebay, rec):
+    """Figures: median of new listings from US sellers (else anywhere). Lots: median of comparable
+    lots, else the sum of each item's median. 0 = nothing found (listing.toml then says TODO)."""
+    lot = ebay.get("lot")
+    if lot:
+        comps = (ebay.get("lot_comps") or {}).get("prices") or {}
+        m = _median_new(comps, True) or _median_new(comps, False)
+        if m:
+            return m[2]
+        total = 0.0
+        for info in lot:
+            m = _median_new(info["prices"], True) or _median_new(info["prices"], False)
+            total += m[2] if m else 0
+        return round(total, 2)
+    p = ebay.get("prices") or {}
+    m = _median_new(p, True) or _median_new(p, False)
+    return m[2] if m else 0.0
 
 
 def render(folder_name, photos, barcode, ebay, rec):
@@ -206,21 +226,23 @@ def render(folder_name, photos, barcode, ebay, rec):
     md += ["## Products row (paste into Shop Ledger > Products, column B)", "",
            "```"] + ([products_row({**rec, **i, "category": rec.get("category")}, i.get("barcode", ""))
                       for i in rec.get("items") or []] if lot else [products_row(rec, barcode)]) + ["```", ""]
-    return "\n".join(md), listing_toml(photos, title, toml_category, toml_specifics, description_text(rec, details))
+    from .config import BOX_IN
+    price = suggested_price(ebay, rec)
+    md.insert(md.index("## Category"), f"listing.toml price = ${price:.2f}: " + (
+        "median of comparable lots (or the sum of the items' medians)" if lot else
+        "median of new listings from US sellers (anywhere if none)") + ". Your call.\n" if price else "")
+    package = {"weight_lb": 0, "weight_oz": 0, "length_in": BOX_IN[0], "width_in": BOX_IN[1], "height_in": BOX_IN[2]}
+    return "\n".join(md), listing_toml(title, price, toml_category, "New", "ground", photos,
+                                       description_text(rec, details), package, toml_specifics)
 
 
-def save(folder, photos, barcode, ebay, rec, overwrite_listing=False):
+def save(folder, photos, barcode, ebay, rec):
     """photos = your photos (what Claude saw). The listing gets them plus stock/ images,
     read from disk now, so stock added later shows up on --render too."""
     from .photos import stock
     md, toml = render(folder.name, list(photos) + stock(folder), barcode, ebay, rec)
     (folder / "draft.md").write_text(md)
-    lt = folder / "listing.toml"
-    if overwrite_listing or not lt.exists():
-        lt.write_text(toml)
-    else:
-        (folder / "listing.new.toml").write_text(toml)
-        print("  (kept your edited listing.toml; the fresh one is listing.new.toml)")
+    (folder / "listing.toml").write_text(toml)   # a redo/render means "start over": always overwrite
     from .claude import USAGE_LOG
     prev = json.loads((folder / "draft.json").read_text()) if (folder / "draft.json").exists() else {}
     usage = list(USAGE_LOG) or prev.get("claude_usage", [])   # --render keeps the original numbers
