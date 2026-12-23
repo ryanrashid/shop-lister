@@ -5,7 +5,7 @@ import json, re
 from . import ebay, tcgdex
 from .config import (CARD_CATEGORY, CARD_CONDITION_PRICE, CARD_DESCRIPTION_END, CARD_MAILER, ENVELOPE,
                      ENVELOPE_UNDER, TITLE_SUFFIX)
-from .draft import listing_toml, price_lines
+from .draft import listing_toml, price_lines, products_row
 
 GRADED = re.compile(r"\b(psa|bgs|cgc|sgc|beckett|graded|slab|tag \d)\b", re.I)
 
@@ -59,84 +59,103 @@ def _fit(specs, aspects):
 FINISH_EBAY = {"normal": "Regular", "holo": "Holo", "reverse holo": "Reverse Holo", "1st edition": "Holo"}
 
 
-def build(read, photos, folder):
-    """One card -> (listing.toml text, draft.md text, record). read = Claude's reading of the card."""
+def research(read):
+    """Every network call for one card (TCGdex + eBay), saved to draft.json so --render needs none."""
     name, number = read.get("name", "").strip(), read.get("number", "").strip()
-    flags = [f"Claude: {read['uncertain']}"] if read.get("uncertain") else []
-    if read.get("language") and read["language"].lower() != "english":
-        flags.append(f"card language is {read['language']}: set CARD_LANG in config and rerun, or check prices by hand")
-    cards, note = tcgdex.find(name, number, read.get("set_total", ""), read.get("set_code", "")) if name and number else ([], "name/number not read")
-    if note:
-        flags.append(f"TCGdex: {note}")
-    info = tcgdex.summary(cards[0]) if cards else {}
+    cards, note = (tcgdex.find(name, number, read.get("set_total", ""), read.get("set_code", ""))
+                   if name and number else ([], "name/number not read"))
     tcg_price, variant = tcgdex.price(cards[0], read.get("finish") or "normal") if cards else (None, "")
-    if tcg_price is None and variant:
-        flags.append(f"TCGdex: {variant}")
+    matches = [tcgdex.summary(c) for c in cards[:4]]
+    first = matches[0] if matches else {}
+    total = first.get("set_total") or read.get("set_total", "")
+    num = first.get("number") or number
+    items, prices = comps(first.get("name") or name, num, total) if (name and num) else ([], {})
+    return {"matches": matches, "note": note, "tcg_price": tcg_price, "variant": variant,
+            "ebay_prices": prices, "n_ebay": len(items)}
+
+
+def render(folder_name, read, data, photos):
+    """Saved reading + research -> (draft.md, listing.toml, summary). No network calls."""
+    from .draft import draft_md
+    name, number = read.get("name", "").strip(), read.get("number", "").strip()
+    info = data["matches"][0] if data["matches"] else {}
+    tcg_price, variant, prices = data["tcg_price"], data["variant"], data["ebay_prices"]
     total = info.get("set_total") or read.get("set_total", "")
     num = info.get("number") or number
-    items, prices = comps(info.get("name") or name, num, total) if (name and num) else ([], {})
-    ebay_med = _us_median(prices)
+    card_no = f"{num}/{total}" if total else num
+    card_name = info.get("name") or name
+    finish = (read.get("finish") or "normal").lower()
 
-    g, why = str(read.get("condition_guess", "")).upper(), read.get("condition_note", "")
-    guess = (f". Claude's guess from the front: {g}" + (f" ({why})" if why else "")) if g in CARD_CONDITION_PRICE else ""
+    checks = [f"Claude: {read['uncertain']}"] if read.get("uncertain") else []
+    if read.get("language") and read["language"].lower() != "english":
+        checks.append(f"card language is {read['language']}: set CARD_LANG in config and rerun, or check prices by hand")
+    if data["note"]:
+        checks.append(f"TCGdex: {data['note']}")
+    if tcg_price is None and variant:
+        checks.append(f"TCGdex: {variant}")
+
     # NM price -> price per condition, our own fixed percentages (CARD_CONDITION_PRICE in config)
+    g, why = str(read.get("condition_guess", "")).upper(), read.get("condition_note", "")
+    ebay_med = _us_median(prices)
     base = tcg_price if tcg_price is not None else ebay_med
     base_src = "TCGplayer NM" if tcg_price is not None else "eBay US median (mixed conditions)"
     by_cond = {c: round(base * f, 2) for c, f in CARD_CONDITION_PRICE.items()} if base is not None else {}
-    value = by_cond.get(g if g in by_cond else "NM")
+    picked = g if g in by_cond else "NM"
+    value = by_cond.get(picked)
     envelope = value is not None and value < ENVELOPE_UNDER
     if value is None:
-        flags.append("no price found anywhere: set price and shipping by hand")
-    card_no = f"{num}/{total}" if total else num
-    finish = (read.get("finish") or "normal").lower()
-    title = " ".join(x for x in [info.get("name") or name, card_no, info.get("set", ""), info.get("rarity", ""),
+        checks.append("no price found anywhere: set price and shipping by hand")
+
+    title = " ".join(x for x in [card_name, card_no, info.get("set", ""), info.get("rarity", ""),
                                  "Reverse Holo" if finish == "reverse holo" else "", "Pokemon TCG"] if x)
     title = re.sub(r"\s+", " ", title)[:80]
     if len(title) + len(TITLE_SUFFIX) <= 80:
         title += TITLE_SUFFIX
-
-    specs = {"Game": "Pokémon TCG", "Card Name": info.get("name") or name, "Set": info.get("set", ""),
+    specs = {"Game": "Pokémon TCG", "Card Name": card_name, "Set": info.get("set", ""),
              "Card Number": card_no, "Rarity": info.get("rarity", ""), "Finish": FINISH_EBAY.get(finish, ""),
              "Language": read.get("language") or "English", "Manufacturer": "The Pokémon Company",
              "Year Manufactured": info.get("year", ""), "Card Type": info.get("category", ""),
              "HP": info.get("hp", ""), "Illustrator": info.get("illustrator", ""), "Graded": "No",
-             "Character": re.sub(r"\s+(ex|EX|GX|V|VMAX|VSTAR|V-UNION|LV\.X|BREAK|Prism Star)$", "", info.get("name") or name)}
-    specs = _fit(specs, ebay.aspects_cached(CARD_CATEGORY))
-
-    desc = (f"{info.get('name') or name} {card_no} from {info.get('set') or 'TODO set'}"
+             "Character": re.sub(r"\s+(ex|EX|GX|V|VMAX|VSTAR|V-UNION|LV\.X|BREAK|Prism Star)$", "", card_name)}
+    specs = _fit(specs, ebay.aspects_cached(CARD_CATEGORY))   # cached locally for 30 days
+    desc = (f"{card_name} {card_no} from {info.get('set') or 'TODO set'}"
             + (f" ({info['year']})" if info.get("year") else "") + ". Pokémon TCG, "
             + (read.get("language") or "English") + ", ungraded.\n\n" + CARD_DESCRIPTION_END)
     box = ENVELOPE if envelope else CARD_MAILER
     toml = listing_toml(title, value or 0.0, CARD_CATEGORY, "TODO", "envelope" if envelope else "ground",
                         photos, desc, {"weight_lb": 0, **box}, specs)
 
-    md = [f"# {info.get('name') or name or '?'} {card_no}", "",
-          f"_photos: {', '.join(photos)}_", ""]
-    if flags:
-        md += ["## Check these", ""] + [f"- {f}" for f in flags] + [""]
-    if guess:
-        md += [f"**Condition hint (Claude, front only):** {g}" + (f": {why}" if why else ""), ""]
-    md += ["## Card (TCGdex)", ""]
+    card_lines = []
     if info:
-        md += [f"- {info['name']} · {info['set']} {card_no} · {info.get('rarity', '')} · {info.get('year', '')} · id `{info['id']}`",
-               f"- TCGplayer market ({variant}): " + (f"${tcg_price:.2f}" if tcg_price is not None else "none")
-               + (f" · updated {info['updated'][:10]}" if info.get("updated") else "")]
-        for c in cards[1:4]:
-            s = tcgdex.summary(c)
-            md.append(f"- other possible match: {s['name']} · {s['set']} {s['number']}/{s['set_total']} · `{s['id']}`")
+        card_lines += [f"- {info['name']} · {info['set']} {card_no} · {info.get('rarity', '')} · {info.get('year', '')} · id `{info['id']}`",
+                       f"- TCGplayer market ({variant}): " + (f"${tcg_price:.2f}" if tcg_price is not None else "none")
+                       + (f" · updated {info['updated'][:10]}" if info.get("updated") else "")]
+        card_lines += [f"- other possible match: {m['name']} · {m['set']} {m['number']}/{m['set_total']} · `{m['id']}`"
+                       for m in data["matches"][1:]]
     else:
-        md.append("- not found")
-    md += ["", f"Claude read: {json.dumps(read, ensure_ascii=False)}", "",
-           "## eBay active listings (raw cards; graded slabs left out)", ""] + price_lines(prices)
+        card_lines.append("- not found")
+    card_lines += ["", f"Claude read: {json.dumps(read, ensure_ascii=False)}"]
+    ident = [("Condition hint (Claude, front only)", [f"{g}" + (f": {why}" if why else "")] if g in by_cond else []),
+             ("Card (TCGdex)", card_lines)]
+
+    price_md = ["eBay active listings, raw cards (graded slabs left out):"] + price_lines(prices)
     if by_cond:
-        md += ["", f"**Price by condition** ({base_src} × LP {CARD_CONDITION_PRICE['LP']:.0%} / MP {CARD_CONDITION_PRICE['MP']:.0%} / HP {CARD_CONDITION_PRICE['HP']:.0%}): "
-               + " · ".join(f"{c} ${p:.2f}" for c, p in by_cond.items())
-               + f". listing.toml price = the {g if g in by_cond else 'NM'} price."]
-    md += ["", f"Shipping picked: {'Standard Envelope' if envelope else 'Ground Advantage'} "
-           f"(value {'$%.2f' % value if value is not None else 'unknown'}, envelope under ${ENVELOPE_UNDER:.0f})", ""]
-    rec = {"read": read, "price": value, "tcgdex": info, "tcg_price": tcg_price, "variant": variant, "ebay_median": ebay_med,
-           "n_ebay": len(items), "flags": flags}
-    return toml, "\n".join(md), rec
+        price_md += ["", f"Price by condition ({base_src} × LP {CARD_CONDITION_PRICE['LP']:.0%} / "
+                     f"MP {CARD_CONDITION_PRICE['MP']:.0%} / HP {CARD_CONDITION_PRICE['HP']:.0%}): "
+                     + " · ".join(f"{c} ${p:.2f}" for c, p in by_cond.items()),
+                     f"**listing.toml price = ${value:.2f}**: the {picked} price"
+                     + (" (Claude's condition guess)." if picked == g else ".")
+                     + " If you set another condition, use its price."]
+    price_md += [f"Shipping: {'Standard Envelope' if envelope else 'Ground Advantage, bubble mailer'} "
+                 f"(envelope when under ${ENVELOPE_UNDER:.0f})."]
+
+    variant_txt = card_no + (" Reverse Holo" if finish == "reverse holo" else "")
+    prod = {"name": " ".join(x for x in ["Pokémon", info.get("set", ""), card_name, variant_txt] if x),
+            "category": "Card", "franchise": "Pokémon", "line": info.get("set", ""), "character": card_name,
+            "variant": variant_txt, "maker": "The Pokémon Company"}
+    md = draft_md(f"{card_name or '?'} {card_no}", folder_name, checks, ident, price_md,
+                  [f"CCG Individual Cards (id {CARD_CATEGORY})"], [products_row(prod, "")])
+    return md, toml, {"price": value, "flags": checks}
 
 
 CARD_SUFFIX = "-card"   # inbox folders ending in this are trading cards
@@ -161,13 +180,15 @@ def listing_photos(folder):
     return [front.name] + [p.name for p in own(folder) if p != front] + stock(folder)
 
 
-def save(folder, read):
-    """Write listing.toml / draft.md / draft.json into the card's own folder."""
-    toml, md, rec = build(read, listing_photos(folder), folder)
-    dj = folder / "draft.json"
-    (folder / "listing.toml").write_text(toml)   # --redo means "start over": always overwrite
+def save(folder, read, data=None):
+    """Write draft.md / listing.toml / draft.json. data = saved research (--render), else looked up now."""
+    if data is None:
+        data = research(read)
+    md, toml, rec = render(folder.name, read, data, listing_photos(folder))
     (folder / "draft.md").write_text(md)
-    dj.write_text(json.dumps({"card": True, **rec}, ensure_ascii=False, indent=1))
+    (folder / "listing.toml").write_text(toml)   # --redo / --render mean "start over": always overwrite
+    (folder / "draft.json").write_text(json.dumps({"card": True, "read": read, "research": data},
+                                                  ensure_ascii=False, indent=1))
     return rec
 
 
@@ -219,11 +240,12 @@ def report(folder, read, rec):
 
 
 def render_only(folder):
-    """Rebuild from the saved Claude reading: no Claude call (TCGdex/eBay are looked up again)."""
+    """Rebuild from the saved reading + research: no Claude, no TCGdex/eBay calls."""
     saved = folder / "draft.json"
     if not saved.exists():
         print(f"  {folder.name}: no draft.json yet; run list.py without --render first")
         return
-    read = json.loads(saved.read_text()).get("read")
-    rec = save(folder, read)
+    d = json.loads(saved.read_text())
+    read = d.get("read")
+    rec = save(folder, read, d.get("research"))   # drafts from before research was saved: looked up again
     report(folder, read, rec)

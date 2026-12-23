@@ -145,6 +145,28 @@ def suggested_price(ebay, rec):
     return m[2] if m else 0.0
 
 
+def draft_md(heading, folder_name, checks, ident, price, category, products):
+    """THE draft.md layout, for every kind of item. Each kind supplies only its own content:
+        checks    = ["...", ...]                       -> ## Check these
+        ident     = [(heading, [lines]), ...]          -> what it is and how we know (kind-specific)
+        price     = [lines]                            -> ## Price research (research + how the price was picked)
+        category  = [lines]                            -> ## Category
+        products  = ["tab-separated row", ...]         -> ## Products row
+    """
+    md = [f"# {heading}", "",
+          f"_Research for `{folder_name}`, {date.today():%m/%d/%y}. "
+          "**Edit the listing in `listing.toml`**; this file is read-only notes._", ""]
+    if checks:
+        md += ["## Check these", ""] + [f"- {c}" for c in checks] + [""]
+    for head, lines in ident:
+        if lines:
+            md += [f"## {head}", ""] + lines + [""]
+    md += ["## Price research", ""] + price + [""]
+    md += ["## Category", ""] + category + [""]
+    md += ["## Products row (paste into Shop Ledger > Products, column B)", "", "```"] + products + ["```", ""]
+    return "\n".join(md)
+
+
 def render(folder_name, photos, barcode, ebay, rec):
     house = house_specifics(rec.get("category"))   # {} unless Figure/Plush; these replace Claude's values
     specifics = {k: v for k, v in (rec.get("item_specifics") or {}).items()
@@ -174,12 +196,6 @@ def render(folder_name, photos, barcode, ebay, rec):
                                    ("Height", rec.get("height") or "TODO"),
                                    ("Material", specifics.get("Material", ""))) if v]
 
-    warn = []
-    if rec.get("matches_photos") is False:
-        warn.append(f"> ⚠ **eBay matches may be a different item:** {rec.get('match_note', '')}")
-    if not ebay.get("n_listings"):
-        warn.append("> ⚠ No active eBay listings found — fields come from the photos only.")
-
     title = rec.get("ebay_title", "")
     if title and len(title) + len(TITLE_SUFFIX) <= 80:
         title += TITLE_SUFFIX
@@ -187,53 +203,49 @@ def render(folder_name, photos, barcode, ebay, rec):
     kind = rec.get("category") if rec.get("category") in cats else "Figure"
     toml_category = str(chosen["id"]) if kind == "Other" and chosen else kind
 
-    # draft.md = research only. Title/specifics/description live ONLY in listing.toml,
-    # so there's one place to edit and publish.py reads exactly what you edited.
-    md = [f"# {rec.get('name') or folder_name}", "",
-          f"_Research for `{folder_name}`, {date.today():%m/%d/%y}. "
-          "**Edit the listing in `listing.toml`**; this file is read-only notes._", ""]
-    md += warn + ([""] if warn else [])
-    todo = []
+    checks = []
+    if rec.get("matches_photos") is False:
+        checks.append(f"⚠ **eBay matches may be a different item:** {rec.get('match_note', '')}")
+    if not ebay.get("n_listings"):
+        checks.append("⚠ No active eBay listings found: fields come from the photos only.")
     if missing:
-        todo.append("Required by eBay, not found: " + ", ".join(missing) + " (marked TODO in listing.toml)")
-    todo += list(rec.get("uncertain") or [])
+        checks.append("Required by eBay, not found: " + ", ".join(missing) + " (marked TODO in listing.toml)")
+    checks += list(rec.get("uncertain") or [])
     cjk = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uff00-\uffef]")
     for label, text in (("Title", title), ("Intro", rec.get("intro_hook") or rec.get("intro_line") or ""),
                         ("Specifics", " ".join(map(str, specifics.values())))):
         if cjk.search(text):
-            todo.insert(0, f"{label} contains Japanese characters; romanize or remove them in listing.toml")
-    if todo:
-        md += ["## Check these", ""] + [f"- {u}" for u in todo] + [""]
-    if rec.get("box_facts"):
-        md += ["## From the box", ""] + [f"- {f}" for f in rec["box_facts"]] + [""]
-    md += ["## Price research", "",
-           "Active listings right now (asking prices, not sold). US sellers are your real competition; "
-           "abroad totals include international shipping:"]
-    md += lot_price_lines(ebay, rec) if lot else price_lines(ebay.get("prices", {}))
-    md += ["", "Other platforms: " + ", ".join(
-        f"{p} {'= eBay' if not m else f'= eBay + ${m:.0f}'}" for p, m in PLATFORM_MARKUP.items() if p != "eBay"), ""]
-    md += ["## Category", "", f"{kind}: " + (f"{chosen['path']} (id {chosen['id']})" if chosen else "—")
-           + (f", {chosen['how']}" if chosen and chosen.get("how") else "")]
-    other_votes = [c for c in ebay.get("category_votes") or [] if not chosen or c["id"] != chosen["id"]]
-    if other_votes:
-        md += ["", "Other categories sellers used: " + "; ".join(
-            f"{c['path']} ({c['id']}, {c['listings']})" for c in other_votes[:3])]
-    sim = ebay.get("similar")
-    if sim:
-        md += ["", f"_Exact matches were thin, so specs also drew on {sim['n_listings']} similar listings "
-               f"for \"{sim['query']}\" (any color/version)._"]
-    md += [""]
-    md += ["## Products row (paste into Shop Ledger > Products, column B)", "",
-           "```"] + ([products_row({**rec, **i, "category": rec.get("category")}, i.get("barcode", ""))
-                      for i in rec.get("items") or []] if lot else [products_row(rec, barcode)]) + ["```", ""]
+            checks.insert(0, f"{label} contains Japanese characters; romanize or remove them in listing.toml")
+
     from .config import BOX_IN
     price = suggested_price(ebay, rec)
-    md.insert(md.index("## Category"), f"listing.toml price = ${price:.2f}: " + (
+    price_md = ["Active listings right now (asking prices, not sold). US sellers are your real competition; "
+                "abroad totals include international shipping:"]
+    price_md += lot_price_lines(ebay, rec) if lot else price_lines(ebay.get("prices", {}))
+    price_md += ["", (f"**listing.toml price = ${price:.2f}**: " + (
         "median of comparable lots (or the sum of the items' medians)" if lot else
-        "median of new listings from US sellers (anywhere if none)") + ". Your call.\n" if price else "")
+        "median of new listings from US sellers (anywhere if none)") + ".") if price else
+        "**No price found**: listing.toml price is TODO."]
+    price_md += [f"Shipping: ground, your {BOX_IN[0]}×{BOX_IN[1]}×{BOX_IN[2]} box (weight is TODO).",
+                 "Other platforms: " + ", ".join(f"{p} {'= eBay' if not m else f'= eBay + ${m:.0f}'}"
+                                                 for p, m in PLATFORM_MARKUP.items() if p != "eBay")]
+    cat_md = [f"{kind}: " + (f"{chosen['path']} (id {chosen['id']})" if chosen else "—")
+              + (f", {chosen['how']}" if chosen and chosen.get("how") else "")]
+    other_votes = [c for c in ebay.get("category_votes") or [] if not chosen or c["id"] != chosen["id"]]
+    if other_votes:
+        cat_md += ["", "Other categories sellers used: " + "; ".join(
+            f"{c['path']} ({c['id']}, {c['listings']})" for c in other_votes[:3])]
+    ident = [("From the box", [f"- {f}" for f in rec.get("box_facts") or []])]
+    sim = ebay.get("similar")
+    if sim:
+        ident.append(("Similar listings", [f"_Exact matches were thin, so specs also drew on {sim['n_listings']} "
+                                           f"similar listings for \"{sim['query']}\" (any color/version)._"]))
+    products = ([products_row({**rec, **i, "category": rec.get("category")}, i.get("barcode", ""))
+                 for i in rec.get("items") or []] if lot else [products_row(rec, barcode)])
+    md = draft_md(rec.get("name") or folder_name, folder_name, checks, ident, price_md, cat_md, products)
     package = {"weight_lb": 0, "weight_oz": 0, "length_in": BOX_IN[0], "width_in": BOX_IN[1], "height_in": BOX_IN[2]}
-    return "\n".join(md), listing_toml(title, price, toml_category, "New", "ground", photos,
-                                       description_text(rec, details), package, toml_specifics)
+    return md, listing_toml(title, price, toml_category, "New", "ground", photos,
+                            description_text(rec, details), package, toml_specifics)
 
 
 def save(folder, photos, barcode, ebay, rec):

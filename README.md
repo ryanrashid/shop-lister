@@ -11,7 +11,7 @@ Photos of a claw-machine prize in, a draft listing out.
 3. **Clean up** — Claude checks the eBay matches against your photos and writes the name (house format), an 80-char eBay title, and item specifics.
 4. **Draft** — `listing.toml`: the listing you edit (title, specifics, your intro line, a slot for the BBTS description, price, package). `draft.md`: research to read alongside it (things to check, box facts, price snapshot, a Products row to paste into the Shop Ledger).
 
-5. **Publish** — you finish `listing.toml` (check the suggested price, add package weight, finish the description; the draft already wrote your 10×8×6 box); `publish.py` uploads the photos, does an eBay dry run (errors + fees), then creates the listing *scheduled 21 days out*, so it waits under Seller Hub > Scheduled as a de-facto draft.
+5. **Publish** — you finish `listing.toml` (check the suggested price, add package weight, finish the description; the draft already wrote your 10×8×6 box); `publish.py` uploads the photos, does an eBay dry run (errors + fees), then creates the listing *scheduled 21 days out*, so it waits under Seller Hub > Scheduled as a de-facto draft. The folder then moves from the inbox to `~/Listings/done`.
 
 Not built yet: crosslist copy for Mercari/Depop/FB.
 

@@ -5,10 +5,21 @@ reconciliation (11 inconsistent seller listings + 5 photos → one clean record)
 invariants on Claude's output (title length, house specifics, one barcode field, required aspects).
 
 ```
-photos ─▶ barcode.py ─┬─▶ ebay.gather(gtin) ─▶ claude.clean_up ─▶ draft.py ─▶ draft.md / listing.toml / draft.json
-                      └─(none)─▶ claude.read_box ─▶ ebay.gather(q)   ┘
-listing.toml (edited) ─▶ publish.py: validate ─▶ Media API photos ─▶ Trading API Verify ─▶ confirm ─▶ AddFixedPriceItem
+list.py routes each inbox folder by name:
+  item    photos ─▶ barcode.py ─┬─▶ ebay.gather(gtin) ─▶ claude.clean_up ──┐
+                                └─(none)─▶ claude.read_box ─▶ ebay.gather(q) ┤
+  *-lot   photos ─▶ barcodes ─▶ ebay.gather_lot ─▶ claude.clean_up_lot ─────┤
+  *-card  front ─▶ claude.read_cards (5/call) ─▶ tcgdex.find + ebay comps ───┤
+                                                                            ▼
+          draft.draft_md + draft.listing_toml ─▶ draft.md / listing.toml / draft.json
+listing.toml (edited) ─▶ publish.py: validate ─▶ Media API photos ─▶ Trading API Verify ─▶ confirm
+                         ─▶ AddFixedPriceItem ─▶ published.json ─▶ folder moves to ~/Listings/done
 ```
+
+One command (`list.py`), one output format, one publisher. Only identification and the price source
+differ by kind of item. Flags for every kind: `--redo` (research again: barcode/eBay/TCGdex/Claude),
+`--render` (rebuild draft.md + listing.toml from draft.json: no Claude, no network), `--limit N`.
+Both overwrite `listing.toml`. `list.py split <dump>` turns a pile of card photos into `-card` folders.
 
 ## 0. Photos — `lister/photos.py`
 - Top-level images in the item folder are **your photos**: barcode reading, Claude, and the listing.
@@ -34,7 +45,7 @@ listing.toml (edited) ─▶ publish.py: validate ─▶ Media API photos ─▶
 - **Fallback:** if the lean call fails (older CLI etc.), the old mode: `--allowedTools Read`, Claude
   opens the photos itself (asked to open them all in one step).
 - Every call's reported usage is printed and saved in `draft.json` (`claude_usage`).
-- `list.py --render` rebuilds outputs from `draft.json` with no Claude/eBay calls.
+- `list.py --render` rebuilds outputs from `draft.json` with no Claude/eBay/TCGdex calls.
 
 ## 1b. No barcode — `claude.read_box`
 - Runs through the Claude Code CLI on the Pro plan (see "Claude calls" above). `ANTHROPIC_API_KEY` is
@@ -80,38 +91,56 @@ listing.toml (edited) ─▶ publish.py: validate ─▶ Media API photos ─▶
   `uncertain`, `matches_photos`.
 
 ## 4. Draft — `lister/draft.py` (deterministic)
-- Prize items (Figure/Plush) get the house specifics, intro line and BBTS slot; "Other" items get
-  Claude's neutral `intro_line`, keep Claude's country, and `category` = the numeric eBay id.
-- Strip Claude's UPC/EAN/Condition (and house keys on prize items); add exactly one barcode field (`UPC` = 12 digits if the code
-  starts with 0, else `EAN`); apply `HOUSE_SPECIFICS` only to aspects the category has (hence Country lands
-  in "Country/Region of Manufacture"); required aspects still missing → `TODO`; append `TITLE_SUFFIX` if
-  it fits in 80.
-- Writes `draft.md` (research only: Check these, box facts, price research, category, Products row; no
-  listing content, so there's one place to edit), `draft.json` (raw inputs/outputs), `listing.toml` (the
-  listing itself, to edit; required aspects still missing appear as `TODO (required by eBay)`, which blocks publish: top-level keys
-  before `[package]`/`[specifics]` per TOML; strings JSON-escaped, which TOML accepts; description as a
-  `'''` literal block). Reruns (--redo / --render) overwrite `listing.toml`.
+- **`draft_md()` is the only draft.md writer.** Layout for every kind: Check these → kind-specific
+  identification sections → Price research (comps + why listing.toml has its price + shipping) →
+  Category → Products row. Each kind passes only its content, so a shared section can't go missing
+  for one kind.
+- **`listing_toml()` is the only listing.toml writer.** Same fields for everything: `title`, `price`
+  (suggested, filled in; `TODO` only when no research found anything), `category`, `condition`,
+  `shipping`, `schedule_days`, `photos`, `description`, a complete `[package]`, `[specifics]`. It holds
+  exactly what gets listed; research and hints stay in draft.md. Top-level keys before
+  `[package]`/`[specifics]` per TOML; strings JSON-escaped (valid TOML); description as a `'''` block.
+- **Figure/item specifics:** prize items (Figure/Plush) get the house specifics, intro line and BBTS slot;
+  "Other" items get Claude's neutral `intro_line`, keep Claude's country, and `category` = the numeric
+  eBay id. Strip Claude's UPC/EAN/Condition (and house keys on prize items); add exactly one barcode field
+  (`UPC` = 12 digits if the code starts with 0, else `EAN`); apply `HOUSE_SPECIFICS` only to aspects the
+  category has (hence Country lands in "Country/Region of Manufacture"); required aspects still missing →
+  `TODO (required by eBay)`, which blocks publish; append `TITLE_SUFFIX` if it fits in 80.
+- **Figure price:** median of new listings from US sellers (anywhere if none); lots: median of comparable
+  lots, else the sum of the items' medians. Condition `New`, shipping `ground`, `[package]` = `BOX_IN`
+  (10×8×6) with weight TODO.
+- `draft.json` keeps the raw research (eBay data, Claude record, usage) for `--render`.
 
 ## 5. Publish — `publish.py`, `lister/auth.py`, `lister/trading.py`
 - **User OAuth** (authorization-code): consent URL with the **RuName** as `redirect_uri` (eBay's alias for
   the registered accept URL); scopes `api_scope`, `sell.inventory`, `sell.account.readonly`; user pastes the
   landing URL; code → access token (~2 h) + refresh token (~18 mo) in `.cache/ebay_user_token.json`
   (chmod 600); auto-refresh.
-- **Validate:** `tomllib` parse; `problems()` blocks on price, package weight/size, BBTS placeholder,
-  TODOs, title length, category.
+- **Validate:** `tomllib` parse; `listing.toml` is used exactly as written (nothing filled in).
+  `problems()` blocks on title length, price, `condition` not in `CONDITIONS`, `shipping` not in
+  `SHIPPING_SERVICES`, envelope with price ≥ $20, package weight/size, placeholders/TODOs, category,
+  required aspects, photos < 500px. Old files: `condition_id` 1000/1500/3000 is read as New/New other/
+  Used, a missing `shipping` as ground.
+- **Condition:** `config.CONDITIONS` maps `condition` → (ConditionID, descriptors): New 1000, New other
+  1500, Used 3000; cards NM/LP/MP/HP → 4000 (Ungraded) + descriptor 40001 = 400010/400015/400016/400017.
+- **Shipping:** `config.SHIPPING_SERVICES`: `ground` → `USPSParcel` (Ground Advantage), `envelope` →
+  `US_eBayStandardEnvelope`. Both calculated (buyer pays by weight/size + ZIP; envelope ≈ $0.78 at 1 oz).
 - **Photos → Media API:** `POST apim.ebay.com/commerce/media/v1_beta/image/create_image_from_file`,
   multipart field `image`; Pillow → JPEG q92, ≤3000px; `imageUrl` from the body, or GET the `Location`;
   cached in `.photos.json` keyed by name+size+mtime. (Trading `UploadSiteHostedPictures` is decommissioned.)
 - **Listing → Trading API (XML):** `POST api.ebay.com/ws/api.dll`, headers call name, compat 1349,
   site 0, `X-EBAY-API-IAF-TOKEN` (OAuth). `<Item>` built from templates with XML escaping; description
-  → HTML in CDATA (blank line = `<p>`, `- ` = `<li>`). Category, `StartPrice`, `ConditionID` 1000,
+  → HTML in CDATA (blank line = `<p>`, `- ` = `<li>`). Category, `StartPrice`, `ConditionID` (+
+  `ConditionDescriptors` for cards),
   `PostalCode`, `GTC` fixed price ×1, picture URLs, `ItemSpecifics`, calculated `ShippingDetails`
-  (`USPSParcel` = Ground Advantage, `GlobalShipping` = eBay International Shipping), `DispatchTimeMax`,
+  (service from `shipping`, `GlobalShipping` = eBay International Shipping), `DispatchTimeMax`,
   `ReturnPolicy`, `ShippingPackageDetails`, `ScheduleTime` = now + `schedule_days` (UTC).
 - **Flow:** `VerifyAddFixedPriceItem` (`Ack=Failure` → errors from `<Errors>`; fees: `ListingFee` is the
   total, `PromotionalDiscount` subtracted; estimates only, the free monthly allowance isn't applied) →
-  confirm → identical XML to `AddFixedPriceItem` → `ItemID` → `published.json`. On shipping errors,
-  `GeteBayDetails` lists currently valid service codes.
+  confirm → identical XML to `AddFixedPriceItem` → `ItemID` → `published.json` → the folder moves from
+  the inbox to `~/Listings/done` (`config.done()`; name clash → `-2`). Several folders / `--all`: every
+  one is checked and dry-run, one summary, one confirmation; problem folders are skipped. On shipping
+  errors, `GeteBayDetails` lists valid service codes (deprecated; decommissioned June 30, 2027).
 - Scheduled listings sit under Seller Hub > Scheduled; editable, and the schedule can be removed to go
   live. This is the de-facto draft (real drafts need the limited-release Sell Listing API).
 
@@ -124,10 +153,32 @@ listing.toml (edited) ─▶ publish.py: validate ─▶ Media API photos ─▶
 - draft: no single UPC/EAN field; description lists the lot contents; price research = per-item table
   (US median, anywhere median), sum of singles, comparable lots; one Products row per item.
 
+## Card mode (`*-card` folders) — `lister/cards.py`, `lister/cardsplit.py`, `lister/tcgdex.py`
+- **Split** (`list.py split <dump>`, `cardsplit.py`): photos in shooting order, front → back →
+  close-ups. A photo is a back if ≥ `CARD_BACK_BLUE` of its middle 60% is card-back blue (PIL HSV, hue
+  135–175, sat ≥ 90, val ≥ 40). The photo before each back starts a card; blue photos right after a back
+  are close-ups of it. No AI. `--go` moves each group into `<dump>-NN-card/`, the front renamed `front.*`.
+- **Read** (`claude.read_cards`): fronts only, `CARD_BATCH` (5) per call, lean mode. Returns name,
+  number, set_total, set_code, finish, language, `condition_guess` + `condition_note`, uncertain.
+  Measured: ~3.5k tokens per card (almost all image; the prompt is ~600 tokens per call).
+- **Research** (`cards.research`, every network call, saved in draft.json): `tcgdex.find` lists cards by
+  name, keeps those whose `localId` matches the number (leading zeros ignored), narrows by the set's
+  official card count, then set name; full card records carry TCGplayer (USD) / Cardmarket (EUR) prices
+  per printing. eBay comps: Browse keyword search, titles must contain the number, graded slabs dropped.
+- **Render** (`cards.render`, no network): title and specifics come from TCGdex data (no AI), snapped to
+  the category's aspects (183454, cached). Price = TCGplayer NM market × `CARD_CONDITION_PRICE` (NM 100,
+  LP 80, MP 60, HP 30 %) for Claude's condition guess (eBay US median if TCGdex has no price); the table
+  is in draft.md. Under `ENVELOPE_UNDER` → `shipping = "envelope"` + `ENVELOPE` package, else ground +
+  `CARD_MAILER`. `condition` stays TODO: the owner decides.
+- Why TCGdex: free, no key, prices embedded. pokemontcg.io now pushes new users to paid Scrydex and is
+  reportedly going offline March 2027. TCGdex has no per-condition prices, hence the fixed percentages.
+
 ## Learned by running it
 1092px photos need upscaling · keyword search on the number mixes variants · Taxonomy category
 suggestions are unreliable · `UploadSiteHostedPictures` 404s · `OriginatingPostalCode` is rejected ·
-Ground Advantage = `USPSParcel` · the dry-run $0.35 insertion fee wasn't charged.
+Ground Advantage = `USPSParcel` · the dry-run $0.35 insertion fee wasn't charged · Standard Envelope
+is calculated, not flat · card backs score 0.15–0.23 blue, fronts (even blue Water types) 0.00–0.02 ·
+eBay accepted ConditionID 4000 + descriptor 40001 and `US_eBayStandardEnvelope` in a dry run.
 
 ## Weak spots
 - No automated tests; validated with mocks and manual runs.
@@ -135,5 +186,9 @@ Ground Advantage = `USPSParcel` · the dry-run $0.35 insertion fee wasn't charge
 - Trading XML is string templates rather than a builder.
 - Each `claude -p` call takes ~30–60 s and uses Pro limits.
 - Prices are active listings only (sold data = Marketplace Insights, restricted).
+- Card prices by condition are a rule of thumb (fixed % of NM), and the price doesn't follow the
+  condition you set: check it against the table in draft.md. Graded cards aren't supported.
+- Card split relies on the shooting order; a close-up of the front taken before the back becomes a
+  new card's front. Pokémon backs only (other games' backs aren't blue).
 - No-barcode items (many plushies) rely on keyword search: looser matches, so read `matches_photos` and
   the "Check these" list more carefully.

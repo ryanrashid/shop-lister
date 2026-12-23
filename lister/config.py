@@ -23,6 +23,11 @@ def inbox():
     return Path(os.environ.get("LISTER_INBOX") or Path.home() / "Listings" / "inbox").expanduser()
 
 
+def done():
+    """Where publish.py moves a folder once it's listed (next to the inbox: ~/Listings/done)."""
+    return Path(os.environ.get("LISTER_DONE") or inbox().parent / "done").expanduser()
+
+
 # Listing conventions (edit here, not in code below)
 INTRO_LINE = ("Brand new, unopened, won from a claw machine at Round 1 SF. "
               "This {noun} is [release date/rarity] so get it here now!")

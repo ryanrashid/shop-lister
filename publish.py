@@ -8,6 +8,8 @@
     python publish.py ... --check                       # dry run only
     python publish.py ... --force                       # list again even if published.json exists
 
+Once a listing is created, its folder moves from the inbox to ~/Listings/done (with published.json in it).
+
 With several folders: every one is checked and dry-run first, then you get one summary
 and one question. Folders with problems are skipped (and listed); the rest still go.
 
@@ -27,7 +29,7 @@ except ImportError:   # Python < 3.11
 
 from lister import trading
 from lister.config import (CONDITIONS, EBAY_CATEGORIES, EBAY_POLICIES, ENVELOPE_UNDER, ITEM_POSTAL_CODE, RETURNS,
-                           SHIPPING, SHIPPING_SERVICES, inbox, load_env)
+                           SHIPPING, SHIPPING_SERVICES, done, inbox, load_env)
 from lister.draft import BBTS_PLACEHOLDER, OTHER_PLACEHOLDER
 
 
@@ -125,6 +127,23 @@ def upload_photos(folder, names):
         urls.append(cache[key])
     return urls
 
+
+
+def move_to_done(folder):
+    """Listed: move the folder from the inbox to ~/Listings/done (only folders that live in the inbox)."""
+    import shutil
+    if folder.resolve().parent != inbox().resolve():
+        return None
+    dest, n = done() / folder.name, 2
+    while dest.exists():
+        dest, n = done() / f"{folder.name}-{n}", n + 1
+    done().mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.move(str(folder), str(dest))
+    except OSError as e:
+        print(f"  ! listed, but couldn't move it to {done()}: {e}")
+        return None
+    return dest
 
 
 class Skip(Exception):
@@ -230,6 +249,9 @@ def main():
         (r["folder"] / "published.json").write_text(json.dumps(
             {"item_id": item_id, "url": url, "start": r["start"] or "now", "price": r["L"]["price"]}, indent=1))
         print(f"  listed {r['folder'].name}: {url}  ({when(r['start'])})")
+        moved = move_to_done(r["folder"])
+        if moved:
+            print(f"  moved to {moved}")
 
 
 if __name__ == "__main__":
