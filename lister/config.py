@@ -127,7 +127,7 @@ CARD_BATCH = 5              # cards per Claude call (fewer calls = less fixed pr
 CARD_LANG = "en"            # TCGdex language for lookups ("ja" for Japanese cards)
 ENVELOPE_UNDER = 20.00      # price under this -> shipping = "envelope" (eBay's own limit is < $20)
 ENVELOPE = {"weight_oz": 1, "length_in": 6.5, "width_in": 3.6, "height_in": 0.25}   # card in envelope: ~$0.78 to the buyer
-CARD_BACK_BLUE = 0.08       # list.py split: blue share that marks a card back. First real test: backs 0.15-0.23, fronts 0.00-0.02
+CARD_BACK_SCORE = 0.01      # list.py split: share of card-back navy that marks a back (real photos: backs 0.025-0.10, fronts <= 0.001)
 CARD_MAILER = {"weight_oz": 2, "length_in": 7, "width_in": 5, "height_in": 1}   # bubble mailer, $20+ cards: GUESS, edit
 # Price per condition as a share of the Near Mint price (TCGdex/TCGplayer gives NM only).
 # A common shop rule of thumb; change to taste.

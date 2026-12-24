@@ -155,8 +155,8 @@ Both overwrite `listing.toml`. `list.py split <dump>` turns a pile of card photo
 
 ## Card mode (`*-card` folders) — `lister/cards.py`, `lister/cardsplit.py`, `lister/tcgdex.py`
 - **Split** (`list.py split <dump>`, `cardsplit.py`): photos in shooting order, front → back →
-  close-ups. A photo is a back if ≥ `CARD_BACK_BLUE` of its middle 60% is card-back blue (PIL HSV, hue
-  135–175, sat ≥ 90, val ≥ 40). The photo before each back starts a card; blue photos right after a back
+  close-ups. A photo is a back if ≥ `CARD_BACK_SCORE` of it is card-back navy (PIL HSV, hue
+  145–175, sat ≥ 150, val 40–200): backs 0.025–0.10, fronts ≤ 0.001. The photo before each back starts a card; blue photos right after a back
   are close-ups of it. No AI. `--go` moves each group into `<dump>-NN-card/`, the front renamed `front.*`.
 - **Read** (`claude.read_cards`): fronts only, `CARD_BATCH` (5) per call, lean mode. Returns name,
   number, set_total, set_code, finish, language, `condition_guess` + `condition_note`, uncertain.
@@ -177,7 +177,7 @@ Both overwrite `listing.toml`. `list.py split <dump>` turns a pile of card photo
 1092px photos need upscaling · keyword search on the number mixes variants · Taxonomy category
 suggestions are unreliable · `UploadSiteHostedPictures` 404s · `OriginatingPostalCode` is rejected ·
 Ground Advantage = `USPSParcel` · the dry-run $0.35 insertion fee wasn't charged · Standard Envelope
-is calculated, not flat · card backs score 0.15–0.23 blue, fronts (even blue Water types) 0.00–0.02 ·
+is calculated, not flat · a light-blue measure confused blue-art fronts (Jirachi 0.10) with backs (0.12); card-back navy separates them ~25× ·
 eBay accepted ConditionID 4000 + descriptor 40001 and `US_eBayStandardEnvelope` in a dry run.
 
 ## Weak spots

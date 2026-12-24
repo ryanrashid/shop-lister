@@ -59,6 +59,23 @@ def _fit(specs, aspects):
 FINISH_EBAY = {"normal": "Regular", "holo": "Holo", "reverse holo": "Reverse Holo", "1st edition": "Holo"}
 
 
+def _printed_total(read, match, number):
+    """The number after the slash, as printed. Promos (DP37, SWSH050) have none; TCGdex still
+    gives their set a card count (56), which nobody writes, so only use it for plain numbers."""
+    if read.get("set_total"):
+        return read["set_total"]
+    return (match.get("set_total") or "") if str(number).isdigit() else ""
+
+
+def _card_name(read, match):
+    """TCGdex sometimes drops a suffix that matters for value ("Dialga" for "Dialga LV.X"):
+    keep the name as printed when it starts with TCGdex's name and says more."""
+    printed, db = read.get("name", "").strip(), (match.get("name") or "").strip()
+    if db and printed.lower().startswith(db.lower()) and len(printed) > len(db):
+        return printed
+    return db or printed
+
+
 def research(read):
     """Every network call for one card (TCGdex + eBay), saved to draft.json so --render needs none."""
     name, number = read.get("name", "").strip(), read.get("number", "").strip()
@@ -67,9 +84,12 @@ def research(read):
     tcg_price, variant = tcgdex.price(cards[0], read.get("finish") or "normal") if cards else (None, "")
     matches = [tcgdex.summary(c) for c in cards[:4]]
     first = matches[0] if matches else {}
-    total = first.get("set_total") or read.get("set_total", "")
     num = first.get("number") or number
-    items, prices = comps(first.get("name") or name, num, total) if (name and num) else ([], {})
+    total = _printed_total(read, first, num)
+    cname = _card_name(read, first)
+    items, prices = comps(cname, num, total) if (name and num) else ([], {})
+    if not items and total:   # sellers often leave out the "/165"
+        items, prices = comps(cname, num, "")
     return {"matches": matches, "note": note, "tcg_price": tcg_price, "variant": variant,
             "ebay_prices": prices, "n_ebay": len(items)}
 
@@ -80,10 +100,10 @@ def render(folder_name, read, data, photos):
     name, number = read.get("name", "").strip(), read.get("number", "").strip()
     info = data["matches"][0] if data["matches"] else {}
     tcg_price, variant, prices = data["tcg_price"], data["variant"], data["ebay_prices"]
-    total = info.get("set_total") or read.get("set_total", "")
     num = info.get("number") or number
+    total = _printed_total(read, info, num)
     card_no = f"{num}/{total}" if total else num
-    card_name = info.get("name") or name
+    card_name = _card_name(read, info)
     finish = (read.get("finish") or "normal").lower()
 
     checks = [f"Claude: {read['uncertain']}"] if read.get("uncertain") else []
@@ -93,6 +113,10 @@ def render(folder_name, read, data, photos):
         checks.append(f"TCGdex: {data['note']}")
     if tcg_price is None and variant:
         checks.append(f"TCGdex: {variant}")
+    if info.get("name") and card_name != info["name"]:
+        checks.append(f"TCGdex calls this card \"{info['name']}\", but the card says \"{card_name}\": the title uses "
+                      f"the printed name. Check the match ({info.get('set', '')} {num}, rarity \"{info.get('rarity', '')}\") "
+                      "and the price, which may be for a different card.")
 
     # NM price -> price per condition, our own fixed percentages (CARD_CONDITION_PRICE in config)
     g, why = str(read.get("condition_guess", "")).upper(), read.get("condition_note", "")
@@ -135,7 +159,8 @@ def render(folder_name, read, data, photos):
     else:
         card_lines.append("- not found")
     card_lines += ["", f"Claude read: {json.dumps(read, ensure_ascii=False)}"]
-    ident = [("Condition hint (Claude, front only)", [f"{g}" + (f": {why}" if why else "")] if g in by_cond else []),
+    ident = [("Condition hint (Claude, front only)",
+              [f"{g}" + (f": {why}" if why else "")] if g in CARD_CONDITION_PRICE else []),   # shown even with no price
              ("Card (TCGdex)", card_lines)]
 
     price_md = ["eBay active listings, raw cards (graded slabs left out):"] + price_lines(prices)

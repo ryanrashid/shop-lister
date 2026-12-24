@@ -1,12 +1,12 @@
 """Split a folder of card photos (dumped in shooting order) into one -card folder per card.
 
 Shooting habit: FRONT, then BACK, then any close-ups (of the front or the back). Pokémon card backs all look the same
-(mostly deep blue), so backs are found without AI. The photo just before each back is that card's
+(dark navy border and swirls), so backs are found without AI. The photo just before each back is that card's
 front; photos after the back belong to the same card until the next card's front.
 """
 import shutil
 
-from .config import CARD_BACK_BLUE, inbox
+from .config import CARD_BACK_SCORE, inbox
 from .photos import own
 
 try:  # iPhone .heic support if pillow-heif is installed
@@ -16,28 +16,28 @@ except ImportError:
     pass
 
 
-def blue_share(path):
-    """Share of the photo's middle that is the deep blue of a Pokémon card back (0..1)."""
+def back_score(path):
+    """Share of the photo that is the dark navy of a Pokémon card back (its border and swirls).
+    Measured on real photos: backs 0.025-0.10, fronts 0.000-0.001, even blue-art fronts (Jirachi,
+    Water types), which fooled the earlier light-blue measure."""
     from PIL import Image, ImageOps
     with Image.open(path) as im:
         im = ImageOps.exif_transpose(im).convert("RGB")
         im.thumbnail((256, 256))
-        w, h = im.size
-        im = im.crop((int(w * .2), int(h * .2), int(w * .8), int(h * .8)))   # the card is usually centered
         hsv = list(im.convert("HSV").getdata())
-    # PIL hue is 0-255: 135-175 is roughly 190-245 degrees (blue); needs some saturation and brightness
-    blue = 0
+    # PIL hue is 0-255: 145-175 is roughly 205-245 degrees; strongly saturated, not too bright
+    navy = 0
     for hue, sat, val in hsv:
-        if 135 <= hue <= 175 and sat >= 90 and val >= 40:
-            blue += 1
-    return blue / max(len(hsv), 1)
+        if 145 <= hue <= 175 and sat >= 150 and 40 <= val <= 200:
+            navy += 1
+    return navy / max(len(hsv), 1)
 
 
 def plan(folder):
     """-> (groups, scores, warnings). groups = [[front, back, close-ups...], ...] as Paths."""
     files = own(folder)
-    scores = {f.name: blue_share(f) for f in files}
-    is_back = [scores[f.name] >= CARD_BACK_BLUE for f in files]
+    scores = {f.name: back_score(f) for f in files}
+    is_back = [scores[f.name] >= CARD_BACK_SCORE for f in files]
     warnings = []
     starts = []
     for i, back in enumerate(is_back):
@@ -47,7 +47,7 @@ def plan(folder):
         elif back and i == 0:
             warnings.append(f"{files[0].name} looks like a back with no front before it")
     if not starts:
-        return [], scores, warnings + ["no card backs found: is CARD_BACK_BLUE too high? (see scores)"]
+        return [], scores, warnings + ["no card backs found: is CARD_BACK_SCORE too high? (see scores)"]
     if starts[0] > 0:
         warnings.append("before the first card, not used: " + ", ".join(f.name for f in files[:starts[0]]))
     groups = []
@@ -80,9 +80,9 @@ def apply(folder, groups):
 def run(folder, go):
     """list.py split: print the grouping (and blue score per photo); with go=True, make the folders."""
     groups, scores, warnings = plan(folder)
-    print(f"blue share per photo (back if >= {CARD_BACK_BLUE}):")
+    print(f"card-back navy per photo (back if >= {CARD_BACK_SCORE}):")
     for name, sc in scores.items():
-        print(f"  {name:24} {sc:.2f}{'  BACK' if sc >= CARD_BACK_BLUE else ''}")
+        print(f"  {name:24} {sc:.3f}{'  BACK' if sc >= CARD_BACK_SCORE else ''}")
     print()
     for k, g in enumerate(groups, 1):
         print(f"card {k:2}: " + "  ".join(f.name + (" (front)" if i == 0 else " (back)" if i == 1 else "")

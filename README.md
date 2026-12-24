@@ -105,7 +105,7 @@ python list.py --limit 5                          # draft the next 5; prints Cla
 python list.py                                    # draft everything left (figures and cards)
 ```
 
-- Backs are found without AI (the blue of a Pokémon card back, `CARD_BACK_BLUE`); the photo right
+- Backs are found without AI (the dark navy of a Pokémon card back, `CARD_BACK_SCORE`); the photo right
   before each back is that card's front. Fix a wrong group by moving a file between folders.
 - Claude reads only the front (name, number, finish, a condition guess), 5 cards per call
   (`CARD_BATCH`). [TCGdex](https://tcgdex.dev) (free, no key) identifies the card and gives the
