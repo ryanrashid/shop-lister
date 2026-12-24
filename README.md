@@ -95,12 +95,11 @@ How each step works (code, APIs, logic): see [ARCHITECTURE.md](ARCHITECTURE.md).
 ## Trading cards (`-card` folders)
 
 Same `list.py` / `publish.py` flow as figures. Shoot each card **front, then back, then any
-close-ups** (close-ups always after the back), and dump all the photos in one folder (outside the
-inbox, e.g. `~/Listings/cards/dump`):
+close-ups** (close-ups always after the back), and drop all the photos in `~/Listings/cards`:
 
 ```bash
-python list.py split ~/Listings/cards/dump        # shows the grouping + blue score per photo; moves nothing
-python list.py split ~/Listings/cards/dump --go   # moves them into one inbox folder per card (…-01-card)
+python list.py split          # shows the grouping + back score per photo; moves nothing
+python list.py split --go     # moves them into one inbox folder per card, named after the front (IMG_2087-card)
 python list.py --limit 5                          # draft the next 5; prints Claude tokens per card
 python list.py                                    # draft everything left (figures and cards)
 ```

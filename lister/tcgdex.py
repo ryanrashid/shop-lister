@@ -81,4 +81,6 @@ def summary(card):
             "set_total": official, "set": s.get("name", ""), "rarity": card.get("rarity", ""),
             "category": card.get("category", ""), "hp": card.get("hp", ""),
             "illustrator": card.get("illustrator", ""), "year": (info.get("releaseDate") or "")[:4],
-            "variants": card.get("variants") or {}, "updated": ((card.get("pricing") or {}).get("tcgplayer") or {}).get("updated", "")}
+            "variants": card.get("variants") or {}, "updated": ((card.get("pricing") or {}).get("tcgplayer") or {}).get("updated", ""),
+            "prices": {k: float(v["marketPrice"]) for k, v in (((card.get("pricing") or {}).get("tcgplayer")) or {}).items()
+                       if isinstance(v, dict) and v.get("marketPrice")}}

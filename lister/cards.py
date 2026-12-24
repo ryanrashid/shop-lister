@@ -1,18 +1,19 @@
 """Trading cards: Claude reads the card, TCGdex identifies + prices it, eBay shows the competition,
 and one folder per card gets a listing.toml (same publish.py flow as figures)."""
-import json, re
+import json, re, string
 
 from . import ebay, tcgdex
 from .config import (CARD_CATEGORY, CARD_CONDITION_PRICE, CARD_DESCRIPTION_END, CARD_MAILER, ENVELOPE,
-                     ENVELOPE_UNDER, TITLE_SUFFIX)
+                     ENVELOPE_UNDER, CARD_PLAIN_RARITIES, CARD_SET_NAMES, CARD_TITLE_SUFFIX)
 from .draft import listing_toml, price_lines, products_row
 
 GRADED = re.compile(r"\b(psa|bgs|cgc|sgc|beckett|graded|slab|tag \d)\b", re.I)
 
 
-def comps(name, number, total):
-    """Active eBay listings of this card, raw (graded slabs dropped: different price world)."""
-    q = f"pokemon {name} {number}" + (f"/{total}" if total else "")
+def comps(name, number, total, extra=""):
+    """Active eBay listings of this card, raw (graded slabs dropped: different price world).
+    extra = words that set this printing apart (a stamp), so stamped cards compare with stamped cards."""
+    q = f"pokemon {name} {number}" + (f"/{total}" if total else "") + (f" {extra}" if extra else "")
     num = str(number).lstrip("0") or str(number)
     items = [it for it in ebay.search(q=q)
              if re.search(rf"(?<!\d)0*{re.escape(num)}(?!\d)", it.get("title", ""))
@@ -76,6 +77,36 @@ def _card_name(read, match):
     return db or printed
 
 
+def set_title_name(set_name):
+    """TCGdex set name -> the wording buyers search ("DP Black Star Promos" -> "Diamond & Pearl Promo")."""
+    if set_name in CARD_SET_NAMES:
+        return CARD_SET_NAMES[set_name]
+    return re.sub(r"\s*Black Star Promos$", " Promo", set_name).strip()
+
+
+def card_title(name, card_no, finish, set_name, year, rarity, stamp="", promotion=""):
+    """{name} {number} {Holo} {stamp} {promotion} {set} {year} {notable rarity} Pokemon TCG, like buyers' titles.
+    Over 80 characters: drop the rarity, then the year, then "Pokemon TCG", then the set
+    (with a named promotion: rarity, set, "Pokemon TCG", year)."""
+    finish_word = {"holo": "Holo", "reverse holo": "Reverse Holo", "1st edition": "1st Edition Holo"}.get(finish, "")
+    stamp_words = (stamp if stamp.lower().endswith("stamp") else f"{stamp} Stamp") if stamp else ""
+    parts = {"name": name, "no": card_no, "finish": finish_word, "stamp": stamp_words, "promo": promotion,
+             "set": set_title_name(set_name), "year": year,
+             "rarity": "" if rarity.lower() in CARD_PLAIN_RARITIES else string.capwords(rarity), "game": "Pokemon TCG"}
+    order = ["name", "no", "finish", "stamp", "promo", "set", "year", "rarity", "game"]
+    # a named promotion ("Burger King") is what buyers search, so it outranks the set name
+    for drop in ([None, "rarity", "set", "game", "year"] if promotion else [None, "rarity", "year", "game", "set"]):
+        if drop:
+            parts[drop] = ""
+        title = re.sub(r"\s+", " ", " ".join(parts[k] for k in order if parts[k])).strip()
+        if len(title) <= 80:
+            break
+    title = title[:80]
+    if CARD_TITLE_SUFFIX and len(title) + len(CARD_TITLE_SUFFIX) <= 80:
+        title += CARD_TITLE_SUFFIX
+    return title
+
+
 def research(read):
     """Every network call for one card (TCGdex + eBay), saved to draft.json so --render needs none."""
     name, number = read.get("name", "").strip(), read.get("number", "").strip()
@@ -87,9 +118,10 @@ def research(read):
     num = first.get("number") or number
     total = _printed_total(read, first, num)
     cname = _card_name(read, first)
-    items, prices = comps(cname, num, total) if (name and num) else ([], {})
+    extra = " ".join(x for x in (read.get("stamp", ""), read.get("promotion", "")) if x)
+    items, prices = comps(cname, num, total, extra) if (name and num) else ([], {})
     if not items and total:   # sellers often leave out the "/165"
-        items, prices = comps(cname, num, "")
+        items, prices = comps(cname, num, "", extra)
     return {"matches": matches, "note": note, "tcg_price": tcg_price, "variant": variant,
             "ebay_prices": prices, "n_ebay": len(items)}
 
@@ -121,8 +153,22 @@ def render(folder_name, read, data, photos):
     # NM price -> price per condition, our own fixed percentages (CARD_CONDITION_PRICE in config)
     g, why = str(read.get("condition_guess", "")).upper(), read.get("condition_note", "")
     ebay_med = _us_median(prices)
-    base = tcg_price if tcg_price is not None else ebay_med
-    base_src = "TCGplayer NM" if tcg_price is not None else "eBay US median (mixed conditions)"
+    stamped = bool(read.get("stamp") or read.get("promotion"))
+    if stamped:   # TCGdex prices the regular printing only
+        base = ebay_med if ebay_med is not None else tcg_price
+        base_src = ("eBay US median for the stamped card (mixed conditions)" if ebay_med is not None
+                    else "TCGplayer NM for the REGULAR printing (no stamped listings found)")
+        checks.append("Stamped/promo printing (" + ", ".join(x for x in (read.get("stamp"), read.get("promotion")) if x)
+                      + "): TCGdex only prices the regular card, so the price comes from eBay listings of the stamped one. "
+                      "Check them in Price research.")
+    else:
+        base = tcg_price if tcg_price is not None else ebay_med
+        base_src = "TCGplayer NM" if tcg_price is not None else "eBay US median (mixed conditions)"
+    holo_p = next((p for k, p in (info.get("prices") or {}).items() if k in ("holofoil", "unlimited-holofoil")), None)
+    rev_p = (info.get("prices") or {}).get("reverse-holofoil")
+    if holo_p and rev_p and max(holo_p, rev_p) > 1.3 * min(holo_p, rev_p):
+        checks.append(f"Holo vs reverse holo changes the price: holo ${holo_p:.2f}, reverse holo ${rev_p:.2f}. "
+                      f"Claude read \"{finish}\"; check the card (shine on the text box/border = reverse holo).")
     by_cond = {c: round(base * f, 2) for c, f in CARD_CONDITION_PRICE.items()} if base is not None else {}
     picked = g if g in by_cond else "NM"
     value = by_cond.get(picked)
@@ -130,20 +176,18 @@ def render(folder_name, read, data, photos):
     if value is None:
         checks.append("no price found anywhere: set price and shipping by hand")
 
-    title = " ".join(x for x in [card_name, card_no, info.get("set", ""), info.get("rarity", ""),
-                                 "Reverse Holo" if finish == "reverse holo" else "", "Pokemon TCG"] if x)
-    title = re.sub(r"\s+", " ", title)[:80]
-    if len(title) + len(TITLE_SUFFIX) <= 80:
-        title += TITLE_SUFFIX
+    year = str(read.get("year") or "").strip() or info.get("year", "")   # printed © year; set year as fallback
+    stamp, promotion = read.get("stamp", "").strip(), read.get("promotion", "").strip()
+    title = card_title(card_name, card_no, finish, info.get("set", ""), year, info.get("rarity", ""), stamp, promotion)
     specs = {"Game": "Pokémon TCG", "Card Name": card_name, "Set": info.get("set", ""),
              "Card Number": card_no, "Rarity": info.get("rarity", ""), "Finish": FINISH_EBAY.get(finish, ""),
              "Language": read.get("language") or "English", "Manufacturer": "The Pokémon Company",
-             "Year Manufactured": info.get("year", ""), "Card Type": info.get("category", ""),
+             "Year Manufactured": year, "Card Type": info.get("category", ""),
              "HP": info.get("hp", ""), "Illustrator": info.get("illustrator", ""), "Graded": "No",
              "Character": re.sub(r"\s+(ex|EX|GX|V|VMAX|VSTAR|V-UNION|LV\.X|BREAK|Prism Star)$", "", card_name)}
     specs = _fit(specs, ebay.aspects_cached(CARD_CATEGORY))   # cached locally for 30 days
     desc = (f"{card_name} {card_no} from {info.get('set') or 'TODO set'}"
-            + (f" ({info['year']})" if info.get("year") else "") + ". Pokémon TCG, "
+            + (f" ({year})" if year else "") + ". Pokémon TCG, "
             + (read.get("language") or "English") + ", ungraded.\n\n" + CARD_DESCRIPTION_END)
     box = ENVELOPE if envelope else CARD_MAILER
     toml = listing_toml(title, value or 0.0, CARD_CATEGORY, "TODO", "envelope" if envelope else "ground",

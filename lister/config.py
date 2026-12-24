@@ -23,6 +23,11 @@ def inbox():
     return Path(os.environ.get("LISTER_INBOX") or Path.home() / "Listings" / "inbox").expanduser()
 
 
+def card_dump():
+    """Where you drop card photos for `list.py split` (next to the inbox: ~/Listings/cards)."""
+    return Path(os.environ.get("LISTER_CARDS") or inbox().parent / "cards").expanduser()
+
+
 def done():
     """Where publish.py moves a folder once it's listed (next to the inbox: ~/Listings/done)."""
     return Path(os.environ.get("LISTER_DONE") or inbox().parent / "done").expanduser()
@@ -132,5 +137,21 @@ CARD_MAILER = {"weight_oz": 2, "length_in": 7, "width_in": 5, "height_in": 1}   
 # Price per condition as a share of the Near Mint price (TCGdex/TCGplayer gives NM only).
 # A common shop rule of thumb; change to taste.
 CARD_CONDITION_PRICE = {"NM": 1.00, "LP": 0.80, "MP": 0.60, "HP": 0.30}
+CARD_TITLE_SUFFIX = ""      # figures get TITLE_SUFFIX (" (US Seller)"); cards don't
+# Set names as buyers search them (TCGdex's name -> title wording). Any other "... Black Star Promos"
+# becomes "... Promo" automatically.
+CARD_SET_NAMES = {
+    "DP Black Star Promos": "Diamond & Pearl Promo",
+    "HGSS Black Star Promos": "HeartGold SoulSilver Promo",
+    "BW Black Star Promos": "Black & White Promo",
+    "XY Black Star Promos": "XY Promo",
+    "SM Black Star Promos": "Sun & Moon Promo",
+    "SWSH Black Star Promos": "Sword & Shield Promo",
+    "SVP Black Star Promos": "Scarlet & Violet Promo",
+    "Wizards Black Star Promos": "Wizards Promo",
+}
+# Rarities left out of titles: they don't help a buyer find or value the card. Anything else
+# (Secret Rare, Illustration Rare, Ultra Rare, ...) stays in.
+CARD_PLAIN_RARITIES = {"", "none", "common", "uncommon", "rare", "rare holo", "holo rare", "promo"}
 CARD_DESCRIPTION_END = ("Ships in a penny sleeve and toploader. See photos for condition: "
                         "what you see is the exact card you get.")

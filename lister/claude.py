@@ -254,13 +254,16 @@ For each photo, in order, read what is printed on the card:
 - number: the collector number before the slash at the bottom (e.g. "199" from "199/165"; keep letters like "TG05" or "SWSH050").
 - set_total: the number after the slash ("165"), or "" if there is none.
 - set_code: the small set abbreviation printed next to the number on newer cards (e.g. "MEW", "OBF"), or "".
-- finish: "normal", "holo" (the artwork is shiny), "reverse holo" (the card body around the artwork is shiny, the art isn't), or "1st edition". Full-art/textured cards count as "holo".
+- finish: "normal", "holo" (the artwork is shiny), "reverse holo" (the card body around the artwork is shiny, the art isn't), or "1st edition". Full-art/textured cards count as "holo". Look at the text box and borders: shine there means reverse holo. If you can't tell holo from reverse holo, say so in uncertain.
 - language: the card's language in English (e.g. "English", "Japanese").
+- stamp: any stamp printed on the card beyond the normal design, in a few words as buyers say it (e.g. "Platinum", "Prerelease", "Staff", "World Championships 2008", "Pokemon Center"), or "". A set logo stamped onto the artwork counts.
+- promotion: if you recognize the release this stamped/promo card came from, name it as buyers do (e.g. "Burger King" for the 2008 Burger King Platinum promos), else "". Only when you're confident.
+- year: the copyright year printed at the bottom (e.g. "2009" from "©2009 Pokémon/Nintendo"; if several years, the latest), or "" if you can't read it.
 - condition_guess: your rough guess at the card's condition from this front photo: "NM" (no visible wear), "LP" (minor edge/corner whitening or light scratches), "MP" (clear whitening, scuffs, a small bend), or "HP" (creases, heavy wear, water damage). A hint for the owner, who decides.
 - condition_note: the wear you can see that the guess is based on, in a few words (e.g. "crease across the middle, edge whitening"), or "" if none.
 - uncertain: anything you couldn't read clearly (glare, blur, cut off), else "". Wear goes in condition_note, not here.
 Don't guess a number you can't read: leave it "" and say so in uncertain.
 
 Reply with ONLY a JSON object:
-{"cards": [{"photo": "file name", "name": "", "number": "", "set_total": "", "set_code": "", "finish": "", "language": "", "condition_guess": "", "condition_note": "", "uncertain": ""}]}"""
+{"cards": [{"photo": "file name", "name": "", "number": "", "set_total": "", "set_code": "", "finish": "", "language": "", "stamp": "", "promotion": "", "year": "", "condition_guess": "", "condition_note": "", "uncertain": ""}]}"""
     return ask_json(prompt, photo_names, cwd, f"read_cards x{len(photo_names)}").get("cards", [])

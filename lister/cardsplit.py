@@ -61,13 +61,14 @@ def plan(folder):
 
 
 def apply(folder, groups):
-    """Move each group into its own inbox folder: <dump name>-01-card, -02-card, ..."""
+    """Move each group into its own inbox folder, named after its front photo (IMG_2087-card):
+    unique across shoots, so any number of dumps can go through the same folder."""
     made = []
-    for k, g in enumerate(groups, 1):
-        dest = inbox() / f"{folder.name}-{k:02d}-card"
+    for g in groups:
+        dest = inbox() / f"{g[0].stem}-card"
         n = 2
         while dest.exists():
-            dest = inbox() / f"{folder.name}-{k:02d}-{n}-card"
+            dest = inbox() / f"{g[0].stem}-{n}-card"
             n += 1
         dest.mkdir(parents=True)
         for i, f in enumerate(g):

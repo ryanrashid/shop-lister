@@ -154,10 +154,10 @@ Both overwrite `listing.toml`. `list.py split <dump>` turns a pile of card photo
   (US median, anywhere median), sum of singles, comparable lots; one Products row per item.
 
 ## Card mode (`*-card` folders) — `lister/cards.py`, `lister/cardsplit.py`, `lister/tcgdex.py`
-- **Split** (`list.py split <dump>`, `cardsplit.py`): photos in shooting order, front → back →
+- **Split** (`list.py split [folder]`, default `~/Listings/cards`; `cardsplit.py`): photos in shooting order, front → back →
   close-ups. A photo is a back if ≥ `CARD_BACK_SCORE` of it is card-back navy (PIL HSV, hue
   145–175, sat ≥ 150, val 40–200): backs 0.025–0.10, fronts ≤ 0.001. The photo before each back starts a card; blue photos right after a back
-  are close-ups of it. No AI. `--go` moves each group into `<dump>-NN-card/`, the front renamed `front.*`.
+  are close-ups of it. No AI. `--go` moves each group into `<front photo>-card/` (unique, so one dump folder, `~/Listings/cards`, serves every shoot), the front renamed `front.*`.
 - **Read** (`claude.read_cards`): fronts only, `CARD_BATCH` (5) per call, lean mode. Returns name,
   number, set_total, set_code, finish, language, `condition_guess` + `condition_note`, uncertain.
   Measured: ~3.5k tokens per card (almost all image; the prompt is ~600 tokens per call).
@@ -165,8 +165,12 @@ Both overwrite `listing.toml`. `list.py split <dump>` turns a pile of card photo
   name, keeps those whose `localId` matches the number (leading zeros ignored), narrows by the set's
   official card count, then set name; full card records carry TCGplayer (USD) / Cardmarket (EUR) prices
   per printing. eBay comps: Browse keyword search, titles must contain the number, graded slabs dropped.
-- **Render** (`cards.render`, no network): title and specifics come from TCGdex data (no AI), snapped to
-  the category's aspects (183454, cached). Price = TCGplayer NM market × `CARD_CONDITION_PRICE` (NM 100,
+- **Render** (`cards.render`, no network): title and specifics come from TCGdex data plus what's printed
+  (no AI writing), snapped to the category's aspects (183454, cached). Title, like buyers write them:
+  `{name as printed} {number} {Holo} {set, buyer wording} {printed © year} {notable rarity} Pokemon TCG`;
+  plain rarities (Common…Rare) left out, promo sets renamed (`CARD_SET_NAMES`), no " (US Seller)"
+  (`CARD_TITLE_SUFFIX`); over 80 chars drops rarity, year, "Pokemon TCG", set, in that order. The printed
+  name wins when TCGdex's is a shorter prefix ("Dialga" vs "Dialga LV.X"); promo numbers get no "/total". Price = TCGplayer NM market × `CARD_CONDITION_PRICE` (NM 100,
   LP 80, MP 60, HP 30 %) for Claude's condition guess (eBay US median if TCGdex has no price); the table
   is in draft.md. Under `ENVELOPE_UNDER` → `shipping = "envelope"` + `ENVELOPE` package, else ground +
   `CARD_MAILER`. `condition` stays TODO: the owner decides.

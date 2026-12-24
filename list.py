@@ -7,9 +7,9 @@ One folder per item inside the inbox (default ~/Listings/inbox). The folder name
     ~/Listings/inbox/batch1-03-card/front.jpg ...     a trading card (Claude reads the front -> TCGdex)
 Web/stock images go in a stock/ subfolder: listed after your photos, never sent to Claude.
 
-Cards can start as one pile of photos, shot FRONT, BACK, close-ups..., per card:
-    python list.py split ~/Listings/cards/dump        # show the grouping; moves nothing
-    python list.py split ~/Listings/cards/dump --go   # make one -card inbox folder per card
+Cards start as one pile of photos in ~/Listings/cards, shot FRONT, BACK, close-ups..., per card:
+    python list.py split          # show the grouping; moves nothing
+    python list.py split --go     # one inbox folder per card (IMG_2087-card), photos moved out of the pile
 
 Then:
     python list.py                  # every folder without a draft yet
@@ -118,9 +118,8 @@ def main():
     argv = sys.argv[1:]
     args = [a for i, a in enumerate(argv) if not a.startswith("--") and not (i and argv[i - 1] == "--limit")]
     if args and args[0] == "split":
-        if len(args) < 2:
-            sys.exit(__doc__)
-        return cardsplit.run(Path(args[1]).expanduser(), "--go" in argv)
+        from lister.config import card_dump
+        return cardsplit.run(Path(args[1]).expanduser() if len(args) > 1 else card_dump(), "--go" in argv)
     limit = int(argv[argv.index("--limit") + 1]) if "--limit" in argv else None
 
     if args:
