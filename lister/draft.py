@@ -113,6 +113,7 @@ def listing_toml(title, price, category, condition, shipping, photos, descriptio
            f"category = {_toml_str(category)}   # Figure, Plush, or any eBay category id",
            f"condition = {_toml_str(condition)}   # {', '.join(CONDITIONS)}",
            f"shipping = {_toml_str(shipping)}   # ground (USPS Ground Advantage) or envelope (eBay Standard Envelope, under $20)",
+           'acquisition = ""   # Shop Ledger Acq ID (e.g. A090, CLAW-POOL) for publish.py --log; blank is OK',
            f"schedule_days = {SCHEDULE_DAYS}       # 0 = list right away; otherwise starts this many days out",
            "# listing order; first = main photo",
            "photos = [" + ", ".join(_toml_str(p) for p in photos) + "]", "",
@@ -124,6 +125,21 @@ def listing_toml(title, price, category, condition, shipping, photos, descriptio
            "[specifics]"]
     out += [f"{_toml_str(k)} = {_toml_str(v)}" for k, v in specifics.items()]
     return "\n".join(out) + "\n"
+
+
+ACQ = None   # set by `list.py --acq A090`: the acquisition for every folder drafted in this run
+
+
+def acquisition(folder):
+    """This run's --acq, else what the folder had before (so --redo/--render keep it), else blank."""
+    if ACQ is not None:
+        return ACQ
+    dj = folder / "draft.json"
+    return json.loads(dj.read_text()).get("acquisition", "") if dj.exists() else ""
+
+
+def put_acquisition(toml, acq):
+    return toml.replace('acquisition = ""', f"acquisition = {_toml_str(acq)}", 1)
 
 
 def suggested_price(ebay, rec):
@@ -253,6 +269,8 @@ def save(folder, photos, barcode, ebay, rec):
     read from disk now, so stock added later shows up on --render too."""
     from .photos import stock
     md, toml = render(folder.name, list(photos) + stock(folder), barcode, ebay, rec)
+    acq = acquisition(folder)
+    toml = put_acquisition(toml, acq)
     (folder / "draft.md").write_text(md)
     (folder / "listing.toml").write_text(toml)   # a redo/render means "start over": always overwrite
     from .claude import USAGE_LOG
@@ -260,5 +278,5 @@ def save(folder, photos, barcode, ebay, rec):
     usage = list(USAGE_LOG) or prev.get("claude_usage", [])   # --render keeps the original numbers
     USAGE_LOG.clear()
     (folder / "draft.json").write_text(json.dumps(
-        {"barcode": barcode, "photos": photos, "record": rec, "ebay": ebay, "claude_usage": usage},
+        {"barcode": barcode, "photos": photos, "record": rec, "ebay": ebay, "claude_usage": usage, "acquisition": acq},
         ensure_ascii=False, indent=1))

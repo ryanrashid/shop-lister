@@ -1,8 +1,12 @@
 """Split a folder of card photos (dumped in shooting order) into one -card folder per card.
 
-Shooting habit: FRONT, then BACK, then any close-ups (of the front or the back). Pokémon card backs all look the same
-(dark navy border and swirls), so backs are found without AI. The photo just before each back is that card's
-front; photos after the back belong to the same card until the next card's front.
+Fixed pattern: every card is shot FRONT, then BACK, nothing else. Photos are sorted by name (shooting
+order) and paired 1+2, 3+4, ...: the first of each pair is the front. Nothing is classified, so blue
+fronts (Team Plasma) and other backs (World Championships decks) can't confuse it. Close-ups you take
+later go straight into the card's folder by hand.
+
+The card-back navy score is only a warning: if a pair's "front" looks more like a back than its "back"
+does, a photo is probably missing or extra, which shifts every pair after it.
 """
 import shutil
 
@@ -34,29 +38,19 @@ def back_score(path):
 
 
 def plan(folder):
-    """-> (groups, scores, warnings). groups = [[front, back, close-ups...], ...] as Paths."""
+    """-> (groups, scores, warnings). groups = [[front, back], ...] as Paths, paired in name order."""
     files = own(folder)
     scores = {f.name: back_score(f) for f in files}
-    is_back = [scores[f.name] >= CARD_BACK_SCORE for f in files]
-    warnings = []
-    starts = []
-    for i, back in enumerate(is_back):
-        # a blue photo right after a back = a close-up of that back (wear on the back): same card
-        if back and i > 0 and not is_back[i - 1]:
-            starts.append(i - 1)
-        elif back and i == 0:
-            warnings.append(f"{files[0].name} looks like a back with no front before it")
-    if not starts:
-        return [], scores, warnings + ["no card backs found: is CARD_BACK_SCORE too high? (see scores)"]
-    if starts[0] > 0:
-        warnings.append("before the first card, not used: " + ", ".join(f.name for f in files[:starts[0]]))
-    groups = []
-    for k, s in enumerate(starts):
-        end = starts[k + 1] if k + 1 < len(starts) else len(files)
-        g = files[s:end]
-        if len(g) > 6:
-            warnings.append(f"card {k + 1} has {len(g)} photos: a missed back would merge two cards")
-        groups.append(g)
+    if len(files) % 2:
+        return [], scores, [f"{len(files)} photos: an odd number, so a front or back is missing or extra. "
+                            "Nothing will be moved until it's even (every card = front + back)."]
+    groups, warnings = [], []
+    for i in range(0, len(files), 2):
+        front, back = files[i], files[i + 1]
+        groups.append([front, back])
+        if scores[front.name] > scores[back.name] and scores[front.name] >= CARD_BACK_SCORE:
+            warnings.append(f"card {i // 2 + 1}: {front.name} looks more like a card back than {back.name} does. "
+                            "A photo may be missing or extra from here on (it shifts every pair after it)")
     return groups, scores, warnings
 
 
@@ -79,15 +73,12 @@ def apply(folder, groups):
 
 
 def run(folder, go):
-    """list.py split: print the grouping (and blue score per photo); with go=True, make the folders."""
+    """list.py split: print the pairs; with go=True, make the folders."""
     groups, scores, warnings = plan(folder)
-    print(f"card-back navy per photo (back if >= {CARD_BACK_SCORE}):")
-    for name, sc in scores.items():
-        print(f"  {name:24} {sc:.3f}{'  BACK' if sc >= CARD_BACK_SCORE else ''}")
-    print()
+    print("paired in name order: front, back (navy = card-back color score, only used for warnings)")
     for k, g in enumerate(groups, 1):
-        print(f"card {k:2}: " + "  ".join(f.name + (" (front)" if i == 0 else " (back)" if i == 1 else "")
-                                      for i, f in enumerate(g)))
+        print(f"card {k:2}: {g[0].name} (front, navy {scores[g[0].name]:.3f})  "
+              f"{g[1].name} (back, navy {scores[g[1].name]:.3f})")
     for w in warnings:
         print(f"  ⚠ {w}")
     if not groups:

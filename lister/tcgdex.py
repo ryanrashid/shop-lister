@@ -42,8 +42,9 @@ def find(name, number, set_total="", set_name=""):
         brief = get("/cards", name=name.split()[0]) or []
         hits = [c for c in brief if _num(c.get("localId")) == _num(number)]
     cards = [c for c in (get(f"/cards/{urllib.parse.quote(h['id'])}") for h in hits[:15]) if c]
-    if set_total:
-        same = [c for c in cards if str((c.get("set", {}).get("cardCount") or {}).get("official", "")) == str(int(set_total))]
+    if str(set_total).strip().isdigit():   # subset numbers like RC25/RC32 or TG05/TG30 skip this step
+        want = str(set_total).strip().lstrip("0")
+        same = [c for c in cards if str((c.get("set", {}).get("cardCount") or {}).get("official", "")).lstrip("0") == want]
         cards = same or cards
     if len(cards) > 1 and set_name:
         same = [c for c in cards if set_name.lower() in c.get("set", {}).get("name", "").lower()

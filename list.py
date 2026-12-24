@@ -17,6 +17,7 @@ Then:
     python list.py --limit 5        # only the next 5 (try things out / measure usage)
     python list.py --redo           # redo the research for folders that already have a draft
     python list.py --render         # rebuild draft.md / listing.toml from saved research: no Claude
+    python list.py --acq A090       # set listing.toml's acquisition (Shop Ledger Acq ID) for this run's folders
 (--redo and --render overwrite listing.toml.)
 
 Writes draft.md (research, read it) + listing.toml (exactly what gets listed, edit it) + draft.json.
@@ -116,11 +117,13 @@ def main():
     from lister.claude import USAGE_LOG
     load_env()
     argv = sys.argv[1:]
-    args = [a for i, a in enumerate(argv) if not a.startswith("--") and not (i and argv[i - 1] == "--limit")]
+    args = [a for i, a in enumerate(argv) if not a.startswith("--") and not (i and argv[i - 1] in ("--limit", "--acq"))]
     if args and args[0] == "split":
         from lister.config import card_dump
         return cardsplit.run(Path(args[1]).expanduser() if len(args) > 1 else card_dump(), "--go" in argv)
     limit = int(argv[argv.index("--limit") + 1]) if "--limit" in argv else None
+    if "--acq" in argv:   # Shop Ledger acquisition for every folder drafted in this run
+        draft.ACQ = argv[argv.index("--acq") + 1].strip()
 
     if args:
         folders = [Path(a).expanduser() for a in args]

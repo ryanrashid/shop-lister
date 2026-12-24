@@ -253,10 +253,12 @@ def save(folder, read, data=None):
     """Write draft.md / listing.toml / draft.json. data = saved research (--render), else looked up now."""
     if data is None:
         data = research(read)
+    from .draft import acquisition, put_acquisition
     md, toml, rec = render(folder.name, read, data, listing_photos(folder))
+    acq = acquisition(folder)
     (folder / "draft.md").write_text(md)
-    (folder / "listing.toml").write_text(toml)   # --redo / --render mean "start over": always overwrite
-    (folder / "draft.json").write_text(json.dumps({"card": True, "read": read, "research": data},
+    (folder / "listing.toml").write_text(put_acquisition(toml, acq))   # --redo / --render: always overwrite
+    (folder / "draft.json").write_text(json.dumps({"card": True, "read": read, "research": data, "acquisition": acq},
                                                   ensure_ascii=False, indent=1))
     return rec
 

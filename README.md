@@ -94,18 +94,20 @@ How each step works (code, APIs, logic): see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Trading cards (`-card` folders)
 
-Same `list.py` / `publish.py` flow as figures. Shoot each card **front, then back, then any
-close-ups** (close-ups always after the back), and drop all the photos in `~/Listings/cards`:
+Same `list.py` / `publish.py` flow as figures. Shoot every card **front, then back** (nothing else),
+and drop all the photos in `~/Listings/cards`:
 
 ```bash
-python list.py split          # shows the grouping + back score per photo; moves nothing
-python list.py split --go     # moves them into one inbox folder per card, named after the front (IMG_2087-card)
-python list.py --limit 5                          # draft the next 5; prints Claude tokens per card
-python list.py                                    # draft everything left (figures and cards)
+python list.py split          # shows the pairs; moves nothing
+python list.py split --go     # moves each pair into an inbox folder named after the front (IMG_2087-card)
+python list.py --limit 5      # draft the next 5; prints Claude tokens per card
+python list.py                # draft everything left (figures and cards)
 ```
 
-- Backs are found without AI (the dark navy of a Pokémon card back, `CARD_BACK_SCORE`); the photo right
-  before each back is that card's front. Fix a wrong group by moving a file between folders.
+- Photos are paired in name (shooting) order: 1+2, 3+4, ...; the first of each pair is the front. No
+  photo is classified, so blue-bordered fronts and non-blue backs can't confuse it. An odd photo count
+  stops it. The card-back navy score only warns when a pair looks reversed (a missing/extra photo
+  shifts every pair after it). Close-ups you take later go into the card's folder by hand.
 - Claude reads only the front (name, number, finish, a condition guess), 5 cards per call
   (`CARD_BATCH`). [TCGdex](https://tcgdex.dev) (free, no key) identifies the card and gives the
   TCGplayer NM price; eBay gives active raw-card listings.
@@ -120,3 +122,32 @@ python list.py                                    # draft everything left (figur
 (New, New other, Used for items; NM, LP, MP, HP for cards), `shipping` (ground / envelope),
 `schedule_days`, `photos`, `description`, `[package]` (always complete: publish.py fills nothing in),
 `[specifics]`. Everything else (price research, condition hints, eBay comps) is in `draft.md`.
+
+## Shop Ledger logging (`publish.py --log`)
+
+Opt-in: `python publish.py <folders> --log` (or `--all --log`) writes the rows right after eBay accepts
+the listing. Without `--log` nothing touches the sheet. Plain code, no Claude.
+
+- **Products:** reuses an exact match (same barcode; for cards, same Name), otherwise adds a row with the
+  next P-ID (columns A–K from draft.md's Products row). Lots get one per item.
+- **Units:** one per item: next U-ID, P-ID, `acquisition` from listing.toml (blank is allowed, a reminder
+  is printed), and "Lot (with …)" notes for lots.
+- **Listings:** eBay (URL, price) plus Mercari / Depop / FB Marketplace (no URL, price from
+  `PLATFORM_MARKUP`), all Active, Last Action = Listed, Last Action Date = the day you ran publish.py;
+  lots list their Unit IDs comma-joined. Likes and Bagged are left to you.
+- Only the columns you'd type are written; formula columns are untouched. Values go in RAW, so
+  "15/101" stays text and barcodes keep their leading 0.
+- What was written is saved in `published.json` (`ledger`), so it never logs twice.
+  `python publish.py --log-only ~/Listings/done/<folder>` logs one you forgot, or retries a failure
+  (a failed log never undoes the eBay listing).
+- Acquisition: `python list.py --acq A090` sets it for every folder drafted in that run (kept on
+  `--redo` / `--render`), or type it in listing.toml. Format: `A090` or `CLAW-POOL`.
+
+**Setup (once):**
+1. [console.cloud.google.com](https://console.cloud.google.com): create a project (any name), then
+   APIs & Services > Library > **Google Sheets API** > Enable.
+2. APIs & Services > Credentials > Create credentials > **Service account** (any name, no roles needed).
+   Open it > Keys > Add key > JSON. Save the downloaded file as `.cache/google_sa.json` (never committed).
+3. Share the Shop Ledger with the service account's email (`…@….iam.gserviceaccount.com`, in the JSON
+   as `client_email`) as **Editor**.
+4. `pip install google-auth` with the `claw` env active. `LEDGER_SHEET_ID` goes in `.env`.

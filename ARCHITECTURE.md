@@ -19,7 +19,7 @@ listing.toml (edited) ─▶ publish.py: validate ─▶ Media API photos ─▶
 One command (`list.py`), one output format, one publisher. Only identification and the price source
 differ by kind of item. Flags for every kind: `--redo` (research again: barcode/eBay/TCGdex/Claude),
 `--render` (rebuild draft.md + listing.toml from draft.json: no Claude, no network), `--limit N`.
-Both overwrite `listing.toml`. `list.py split <dump>` turns a pile of card photos into `-card` folders.
+Both overwrite `listing.toml`. `list.py split` turns a pile of card photos into `-card` folders (front/back pairs).
 
 ## 0. Photos — `lister/photos.py`
 - Top-level images in the item folder are **your photos**: barcode reading, Claude, and the listing.
@@ -144,6 +144,19 @@ Both overwrite `listing.toml`. `list.py split <dump>` turns a pile of card photo
 - Scheduled listings sit under Seller Hub > Scheduled; editable, and the schedule can be removed to go
   live. This is the de-facto draft (real drafts need the limited-release Sell Listing API).
 
+## Shop Ledger — `lister/ledger.py` (`publish.py --log` / `--log-only`)
+- Auth: service-account JWT signed with google-auth (`crypt.RSASigner` + `jwt.encode`), exchanged at
+  the key's `token_uri` over urllib; Sheets REST v4 `values:batchGet` / `values:batchUpdate` (RAW).
+- `plan_rows()` is pure (no network): reads Products A:I, Units A, Listings A; next ID = highest
+  `P\d+` / `U\d+` + 1; rows go after the last non-empty cell in column A. Products: exact match by
+  barcode (leading zeros ignored) or, for cards (Category Pokemon, no barcode), by Name; else new.
+  Writes only Products A–K, Units A–B/E/O, Listings A/D–G and K–L (Last Action = Listed, Last Action
+  Date = the publish date, as a date serial); the rest are formulas or yours (Likes, Bagged).
+- Product rows come from draft.md's Products block; URL/price from published.json; acquisition from
+  listing.toml. Summary saved in published.json `ledger` → reruns are no-ops. Logging runs after the
+  folder moves to done; a failure prints a `--log-only` retry and never touches the eBay listing.
+- Known limit: card Names don't include stamps, so a stamped card would reuse the regular card's product.
+
 ## Lot mode (`*-lot` folders)
 - Explicit by folder name so a stray background barcode can't turn a single item into a lot.
 - `ebay.gather_lot`: one `gather()` per barcode; "Other" category = most common across all items'
@@ -154,10 +167,13 @@ Both overwrite `listing.toml`. `list.py split <dump>` turns a pile of card photo
   (US median, anywhere median), sum of singles, comparable lots; one Products row per item.
 
 ## Card mode (`*-card` folders) — `lister/cards.py`, `lister/cardsplit.py`, `lister/tcgdex.py`
-- **Split** (`list.py split [folder]`, default `~/Listings/cards`; `cardsplit.py`): photos in shooting order, front → back →
-  close-ups. A photo is a back if ≥ `CARD_BACK_SCORE` of it is card-back navy (PIL HSV, hue
-  145–175, sat ≥ 150, val 40–200): backs 0.025–0.10, fronts ≤ 0.001. The photo before each back starts a card; blue photos right after a back
-  are close-ups of it. No AI. `--go` moves each group into `<front photo>-card/` (unique, so one dump folder, `~/Listings/cards`, serves every shoot), the front renamed `front.*`.
+- **Split** (`list.py split [folder]`, default `~/Listings/cards`; `cardsplit.py`): fixed pattern, every
+  card shot front then back. Photos sorted by name are paired 1+2, 3+4…; nothing is classified. (Color
+  classification failed on real cards: Team Plasma fronts have blue borders that score like backs, real
+  backs scored as low as 0.016, and World Championships backs aren't blue.) The card-back navy score
+  (`CARD_BACK_SCORE`, PIL HSV hue 145–175, sat ≥ 150, val 40–200) only warns when a pair's front scores
+  higher than its back. Odd photo count → nothing moves. `--go` moves each pair into `<front photo>-card/`
+  (unique, so one dump folder serves every shoot), the front renamed `front.*`.
 - **Read** (`claude.read_cards`): fronts only, `CARD_BATCH` (5) per call, lean mode. Returns name,
   number, set_total, set_code, finish, language, `condition_guess` + `condition_note`, uncertain.
   Measured: ~3.5k tokens per card (almost all image; the prompt is ~600 tokens per call).
@@ -192,7 +208,7 @@ eBay accepted ConditionID 4000 + descriptor 40001 and `US_eBayStandardEnvelope` 
 - Prices are active listings only (sold data = Marketplace Insights, restricted).
 - Card prices by condition are a rule of thumb (fixed % of NM), and the price doesn't follow the
   condition you set: check it against the table in draft.md. Graded cards aren't supported.
-- Card split relies on the shooting order; a close-up of the front taken before the back becomes a
-  new card's front. Pokémon backs only (other games' backs aren't blue).
+- Card split relies on strict front/back pairs: a missing or extra photo shifts every pair after it
+  (the navy warning catches most shifts, not all).
 - No-barcode items (many plushies) rely on keyword search: looser matches, so read `matches_photos` and
   the "Check these" list more carefully.

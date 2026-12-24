@@ -7,6 +7,8 @@
     python publish.py ... --yes                         # no question
     python publish.py ... --check                       # dry run only
     python publish.py ... --force                       # list again even if published.json exists
+    python publish.py ... --log                         # also log it to the Shop Ledger (Products/Units/Listings)
+    python publish.py --log-only ~/Listings/done/x      # log something already listed (forgot --log, or it failed)
 
 Once a listing is created, its folder moves from the inbox to ~/Listings/done (with published.json in it).
 
@@ -16,7 +18,7 @@ and one question. Folders with problems are skipped (and listed); the rest still
 By default the listing is *scheduled* schedule_days out (21), so it sits under
 Seller Hub > Scheduled where you can still edit it, then start it whenever you like.
 """
-import json, sys
+import json, re, sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -60,6 +62,9 @@ def problems(L):
         p.append("price is not set")
     if condition(L) not in CONDITIONS:
         p.append(f"condition must be one of: {', '.join(CONDITIONS)}")
+    acq = str(L.get("acquisition", "")).strip()
+    if acq and not re.fullmatch(r"A\d+|CLAW-POOL", acq):
+        p.append(f'acquisition "{acq}" should look like A090 or CLAW-POOL (or be blank)')
     if shipping(L) not in SHIPPING_SERVICES:
         p.append(f"shipping must be one of: {', '.join(SHIPPING_SERVICES)}")
     if shipping(L) == "envelope" and L.get("price") and float(L["price"]) >= ENVELOPE_UNDER:
@@ -195,6 +200,27 @@ def when(start):
     return f"scheduled to start {start[:10]} (edit it under Seller Hub > Scheduled)" if start else "live immediately"
 
 
+def log_to_ledger(folder, L):
+    """Shop Ledger rows for one listed folder. A failure never undoes the eBay listing."""
+    from lister import ledger
+    try:
+        s = ledger.log(folder, L)
+    except Exception as e:   # network, permissions, sheet layout...
+        print(f"  ! listed, but not logged to the Shop Ledger: {e}\n"
+              f"    retry with: python publish.py --log-only {folder}")
+        return
+    print(("  already logged: " if s.get("already") else "  logged: ") + ledger.describe(s))
+
+
+def log_only(folders):
+    for f in folders:
+        print(f"\n=== {f.name}")
+        if not (f / "published.json").exists():
+            print("  ! not listed yet (no published.json): publish it with --log instead")
+            continue
+        log_to_ledger(f, tomllib.loads((f / "listing.toml").read_text()))
+
+
 def main():
     load_env()
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -208,6 +234,8 @@ def main():
         folders = [Path(a).expanduser() for a in args]
     else:
         sys.exit(__doc__)
+    if "--log-only" in sys.argv:
+        return log_only(folders)
 
     ready, skipped = [], []
     for f in folders:
@@ -252,6 +280,8 @@ def main():
         moved = move_to_done(r["folder"])
         if moved:
             print(f"  moved to {moved}")
+        if "--log" in sys.argv:   # after the move, so a retry hint points at where the folder is now
+            log_to_ledger(moved or r["folder"], r["L"])
 
 
 if __name__ == "__main__":

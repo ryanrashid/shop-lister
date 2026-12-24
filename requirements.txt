@@ -2,5 +2,6 @@
 zxing-cpp>=2.2 ; python_version >= "3.10"
 zxing-cpp>=2.2,<3 ; python_version < "3.10"
 pillow>=10.0
+google-auth>=2.0   # Shop Ledger logging (publish.py --log): signs the service-account login
 # optional, for iPhone .heic photos:
 # pillow-heif>=0.16
